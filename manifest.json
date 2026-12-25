@@ -1,10 +1,10 @@
 {
-  "id": "skill-symlinks",
-  "name": "Skill Symlinks",
+  "id": "skill-hub",
+  "name": "Skill Hub",
   "version": "1.1.0",
   "minAppVersion": "1.4.10",
-  "description": "Keep agent skills in your vault and link them into Claude Code, Codex, Cursor and other agent skill folders.",
-  "author": "Vitalii Samodelkin",
-  "authorUrl": "https://github.com/v-samodelkin",
+  "description": "Manage skill folders anywhere on your computer and link each skill into Claude Code, Codex, Cursor and other agent skill folders.",
+  "author": "SN",
+  "authorUrl": "https://github.com/qwq2020",
   "isDesktopOnly": true
 }

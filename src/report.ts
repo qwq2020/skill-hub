@@ -1,7 +1,7 @@
 // Human-readable summaries of planned and applied link changes, grouped by target.
 import * as path from "path";
 import type { Target } from "./model.ts";
-import { tildify, toPosix } from "./paths.ts";
+import { tildify } from "./paths.ts";
 import type { Op } from "./sync.ts";
 
 export interface Section {
@@ -25,7 +25,7 @@ function byPlace(ops: Op[], targets: Target[], home: string): Place[] {
 		const key = `${target?.id ?? ""}\0${dir}`;
 		const place = places.get(key) ?? {
 			label: target?.label ?? dir,
-			title: target ? `${target.label}: ${dir}` : `${dir} (no longer in the list)`,
+			title: target ? `${target.label}：${dir}` : `${dir}（已不在列表中）`,
 			created: [],
 			removed: [],
 		};
@@ -35,22 +35,22 @@ function byPlace(ops: Op[], targets: Target[], home: string): Place[] {
 	return [...places.values()];
 }
 
-const names = (ops: Op[]) => ops.map((op) => op.name).join(", ");
+const names = (ops: Op[]) => ops.map((op) => op.name).join("、");
 
 /** Sections for the preview: one per target, then everything that will be skipped. */
-export function previewSections(ops: Op[], targets: Target[], vaultPath: string, home: string): Section[] {
+export function previewSections(ops: Op[], targets: Target[], home: string): Section[] {
 	const sections = byPlace(ops, targets, home).map((place) => ({
 		title: place.title,
 		lines: [
-			...place.created.map((op) => `+ ${op.name} → ${op.kind === "create" ? toPosix(path.relative(vaultPath, op.source)) : ""}`),
+			...place.created.map((op) => `+ ${op.name} → ${op.kind === "create" ? tildify(op.source, home) : ""}`),
 			...place.removed.map((op) => `− ${op.name}`),
 		],
 	}));
 	const skipped = ops.filter((op) => op.kind === "conflict");
 	if (skipped.length)
 		sections.push({
-			title: "Skipped",
-			lines: skipped.map((op) => `${tildify(op.link, home)}: ${op.kind === "conflict" ? op.reason : ""}`),
+			title: "已跳过",
+			lines: skipped.map((op) => `${tildify(op.link, home)}：${op.kind === "conflict" ? op.reason : ""}`),
 		});
 	return sections;
 }
@@ -66,24 +66,24 @@ export function noticeLines(
 	return [
 		...byPlace(done, targets, home).map((place) => {
 			const parts: string[] = [];
-			if (place.created.length) parts.push(`linked ${names(place.created)}`);
-			if (place.removed.length) parts.push(`unlinked ${names(place.removed)}`);
-			return `${place.label}: ${parts.join("; ")}`;
+			if (place.created.length) parts.push(`已链接 ${names(place.created)}`);
+			if (place.removed.length) parts.push(`已取消链接 ${names(place.removed)}`);
+			return `${place.label}：${parts.join("；")}`;
 		}),
-		...skipped.map((op) => `Skipped ${tildify(op.link, home)}: ${op.kind === "conflict" ? op.reason : ""}`),
-		...failed.map(({ op, error }) => `Could not ${op.kind === "remove" ? "remove" : "create"} ${tildify(op.link, home)}: ${error}`),
+		...skipped.map((op) => `跳过 ${tildify(op.link, home)}：${op.kind === "conflict" ? op.reason : ""}`),
+		...failed.map(({ op, error }) => `无法${op.kind === "remove" ? "移除" : "创建"} ${tildify(op.link, home)}：${error}`),
 	];
 }
 
-/** "2 to link, 1 to unlink, 1 skipped", or "" when nothing would change. */
+/** "2 个待链接，1 个待取消链接，1 个已跳过", or "" when nothing would change. */
 export function countSummary(ops: Op[]): string {
 	const count = (kind: Op["kind"]) => ops.filter((op) => op.kind === kind).length;
 	return [
-		[count("create"), "to link"],
-		[count("remove"), "to unlink"],
-		[count("conflict"), "skipped"],
+		[count("create"), "个待链接"],
+		[count("remove"), "个待取消链接"],
+		[count("conflict"), "个已跳过"],
 	]
 		.filter(([n]) => n)
 		.map(([n, what]) => `${n} ${what}`)
-		.join(", ");
+		.join("，");
 }

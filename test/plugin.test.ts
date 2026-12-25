@@ -8,6 +8,7 @@ import { runInNewContext } from "node:vm";
 import { buildSync } from "esbuild";
 import type { Settings } from "../src/data.ts";
 import type { Target } from "../src/model.ts";
+import { toPosix } from "../src/paths.ts";
 
 // What the plugin saves: the settings with targets under their own key.
 type Stored = Omit<Settings, "targets"> & { agentFolders: Target[] };
@@ -54,147 +55,132 @@ async function loadPlugin(vaultPath: string, data: object) {
 		Notice: class {}, PluginSettingTab: class {}, Modal: class {}, AbstractInputSuggest: class {},
 		debounce: (fn: () => void) => fn,
 	};
-	const module = { exports: {} as { default: new () => { onload(): Promise<void>; settings: Settings } } };
+	const module = { exports: {} as { default: new () => { onload(): Promise<void>; settings: Settings; ctx: { fs: unknown; env: { home: string; vars: Record<string, string | undefined> } } } } };
 	runInNewContext(bundle, {
 		module, exports: module.exports, structuredClone, process,
 		require: (name: string) => name === "obsidian" ? host : require(name) as unknown,
 	});
 	const plugin = new module.exports.default();
 	await plugin.onload();
+	// A home folder outside the temp directory, so renamed source paths stay absolute and readable.
+	plugin.ctx.env = { home: path.join(path.dirname(vaultPath), "home"), vars: {} };
 	return {
 		plugin,
 		data: () => saved,
 		command: (id: string) => commands.get(id)!(),
-		rename: (oldPath: string, newPath: string) => {
-			fs.renameSync(path.join(vaultPath, oldPath), path.join(vaultPath, newPath));
-			events.get("rename")!(new Folder(newPath), oldPath);
+		rename: (oldRel: string, newRel: string) => {
+			fs.renameSync(path.join(vaultPath, oldRel), path.join(vaultPath, newRel));
+			events.get("rename")!(new Folder(newRel), oldRel);
 		},
+		create: (rel: string) => events.get("create")!(new Folder(rel)),
+		remove: (rel: string) => events.get("delete")!(new Folder(rel)),
 	};
 }
 
 function fixture(enabled = true) {
-	const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "skill-symlinks-plugin-")));
+	const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "skill-hub-plugin-")));
 	const vault = path.join(tmp, "vault");
+	const sourceDir = path.join(vault, "parent/skills");
 	const target = path.join(tmp, "agent");
-	fs.mkdirSync(path.join(vault, "parent/skills/example"), { recursive: true });
-	fs.writeFileSync(path.join(vault, "parent/skills/example/SKILL.md"), "example");
+	fs.mkdirSync(path.join(sourceDir, "example"), { recursive: true });
+	fs.writeFileSync(path.join(sourceDir, "example/SKILL.md"), "example");
 	fs.mkdirSync(target);
 	return {
-		tmp, vault, target,
-		data: { enabled, skillsFolder: "parent/skills", requireSkillMd: true,
-			targets: [{ path: target, enabled: true }], groups: [{ folder: "", skip: [] }] },
+		tmp, vault, sourceDir, target,
+		data: {
+			version: 3,
+			enabled,
+			requireSkillMd: true,
+			sources: [{ path: sourceDir, routing: { mode: "all", except: [] } }],
+			agentFolders: [{ id: "agent", label: "Agent", kind: "folder", path: target, enabled: true }],
+			skillRouting: {},
+			hiddenSuggestions: [],
+			managedLinks: {},
+		},
 	};
 }
 
-test("plugin startup records existing links and repairs them after reopening a moved vault", async () => {
-	const { tmp, vault, target, data } = fixture();
-	fs.symlinkSync(path.join(vault, "parent/skills/example"), path.join(target, "example"), "junction");
-	const first = await loadPlugin(vault, data);
-	assert.equal(first.data().managedLinks[path.join(target, "example")], path.join(vault, "parent/skills/example"));
-	const moved = path.join(tmp, "moved-vault");
-	fs.renameSync(vault, moved);
-	const second = await loadPlugin(moved, first.data());
+test("plugin startup records existing links and repairs them after the source folder moves", async () => {
+	const { tmp, sourceDir, target, data } = fixture();
+	fs.symlinkSync(path.join(sourceDir, "example"), path.join(target, "example"), "junction");
+	const first = await loadPlugin(path.dirname(sourceDir), data);
+	assert.equal(first.data().managedLinks[path.join(target, "example")], path.join(sourceDir, "example"));
+	const moved = path.join(tmp, "moved-skills");
+	fs.renameSync(sourceDir, moved);
+	const secondData = { ...first.data(), sources: [{ path: moved, routing: { mode: "all", except: [] } }] };
+	const second = await loadPlugin(path.dirname(sourceDir), secondData);
 	assert.equal(fs.readFileSync(path.join(target, "example/SKILL.md"), "utf8"), "example");
-	assert.equal(second.data().managedLinks[path.join(target, "example")], path.join(moved, "parent/skills/example"));
+	assert.equal(second.data().managedLinks[path.join(target, "example")], path.join(moved, "example"));
 });
 
-test("a parent rename event persists the new skills folder and updates links", async () => {
+test("a parent rename event persists the new source path and updates links", async () => {
 	const { vault, target, data } = fixture();
 	const host = await loadPlugin(vault, data);
 	host.rename("parent", "renamed");
-	assert.equal(host.data().skillsFolder, "renamed/skills");
+	assert.equal(host.data().sources[0].path, path.join(vault, "renamed/skills"));
 	assert.equal(fs.realpathSync(path.join(target, "example")), path.join(vault, "renamed/skills/example"));
 });
 
-test("folder settings follow renames while sync is off without creating links", async () => {
+test("source settings follow renames while sync is off without creating links", async () => {
 	const { vault, target, data } = fixture(false);
 	const host = await loadPlugin(vault, data);
 	host.rename("parent", "renamed");
-	assert.equal(host.data().skillsFolder, "renamed/skills");
+	assert.equal(host.data().sources[0].path, path.join(vault, "renamed/skills"));
 	assert.deepEqual(fs.readdirSync(target), []);
 });
 
-test("1.0.x settings are left as they are until something changes", async () => {
+test("settings are saved in version 3 and round-trip unchanged", async () => {
 	const { vault, data } = fixture(false);
 	const host = await loadPlugin(vault, data);
 	assert.deepEqual(host.data(), data);
-	assert.equal(host.plugin.settings.version, 2);
+	assert.equal(host.data().version, 3);
+	const again = await loadPlugin(vault, host.data());
+	assert.deepEqual(again.data(), data);
 });
 
-test("1.0.x settings are written in the current format with the first sync record, and existing links stay", async () => {
-	const { vault, target, data } = fixture();
-	fs.symlinkSync(path.join(vault, "parent/skills/example"), path.join(target, "example"), "junction");
-	const host = await loadPlugin(vault, data);
-	const saved = host.data();
-	assert.equal(saved.version, 2);
-	assert.deepEqual(saved.agentFolders.map((t) => [t.kind, t.path, t.enabled]), [["folder", target, true]]);
-	assert.deepEqual(saved.groups, [{ folder: "", routing: { mode: "all", except: [] } }]);
-	assert.equal(fs.realpathSync(path.join(target, "example")), path.join(vault, "parent/skills/example"));
-	const again = await loadPlugin(vault, saved);
-	assert.deepEqual(again.data(), saved);
-});
-
-test("per-skill routing sends a skill to one Claude Code profile only", async () => {
-	const { tmp, vault } = fixture();
+test("per-skill routing sends a skill to one Claude profile only and follows renames in the vault", async () => {
+	const { tmp, vault, sourceDir } = fixture();
 	for (const profile of ["profile-a", "profile-b"]) fs.mkdirSync(path.join(tmp, profile, "skills"), { recursive: true });
 	const host = await loadPlugin(vault, {
-		version: 2,
+		version: 3,
 		enabled: true,
-		skillsFolder: "parent/skills",
 		requireSkillMd: true,
-		targets: [
+		sources: [{ path: sourceDir, routing: { mode: "all", except: [] } }],
+		agentFolders: [
 			{ id: "a", label: "A", kind: "claude", path: path.join(tmp, "profile-a"), enabled: true },
 			{ id: "b", label: "B", kind: "claude", path: path.join(tmp, "profile-b"), enabled: true },
 		],
-		groups: [{ folder: "", routing: { mode: "all", except: [] } }],
-		skillRouting: { "parent/skills/example": { mode: "only", only: ["b"] } },
+		skillRouting: { [toPosix(path.join(sourceDir, "example"))]: { mode: "only", only: ["b"] } },
 	});
 	assert.deepEqual(fs.readdirSync(path.join(tmp, "profile-a/skills")), []);
-	assert.equal(fs.realpathSync(path.join(tmp, "profile-b/skills/example")), path.join(vault, "parent/skills/example"));
+	assert.equal(fs.realpathSync(path.join(tmp, "profile-b/skills/example")), path.join(sourceDir, "example"));
 	host.rename("parent/skills/example", "parent/skills/renamed");
-	assert.deepEqual(Object.keys(host.data().skillRouting), ["parent/skills/renamed"]);
+	assert.deepEqual(Object.keys(host.data().skillRouting), [toPosix(path.join(sourceDir, "renamed"))]);
 	assert.deepEqual(fs.readdirSync(path.join(tmp, "profile-a/skills")), []);
-	assert.equal(fs.realpathSync(path.join(tmp, "profile-b/skills/renamed")), path.join(vault, "parent/skills/renamed"));
+	assert.equal(fs.realpathSync(path.join(tmp, "profile-b/skills/renamed")), path.join(sourceDir, "renamed"));
 });
 
-const linksIn = (dir: string) =>
-	Object.fromEntries(fs.readdirSync(dir).map((name) => [name, fs.readlinkSync(path.join(dir, name))]));
+test("creating and deleting a skill folder inside a source triggers sync through vault events", async () => {
+	const { tmp, sourceDir, target, data } = fixture();
+	const host = await loadPlugin(path.join(tmp, "vault"), data);
+	assert.equal(fs.realpathSync(path.join(target, "example")), path.join(sourceDir, "example"));
+	fs.mkdirSync(path.join(sourceDir, "fresh"));
+	fs.writeFileSync(path.join(sourceDir, "fresh/SKILL.md"), "fresh");
+	host.create("parent/skills/fresh");
+	assert.equal(fs.realpathSync(path.join(target, "fresh")), path.join(sourceDir, "fresh"));
+	fs.rmSync(path.join(sourceDir, "fresh"), { recursive: true });
+	host.remove("parent/skills/fresh");
+	assert.equal(fs.existsSync(path.join(target, "fresh")), false);
+});
 
-test("upgrading from 1.0 with a config folder above the skills folder still cleans up and removes links", async () => {
-	const { vault, target, data } = fixture();
-	const skills = path.join(vault, "parent/skills");
-	fs.mkdirSync(path.join(vault, "parent/.obsidian"));
-	fs.mkdirSync(path.join(skills, "old"));
-	fs.writeFileSync(path.join(skills, "old/SKILL.md"), "old");
-	// What 1.0.2 left: both skills linked and recorded.
-	const managedLinks: Record<string, string> = {};
-	for (const name of ["example", "old"]) {
-		fs.symlinkSync(path.join(skills, name), path.join(target, name), "junction");
-		managedLinks[path.join(target, name)] = path.join(skills, name);
-	}
-	// Then, outside Obsidian, one skill is deleted and the other renamed.
-	fs.rmSync(path.join(skills, "old"), { recursive: true });
-	fs.renameSync(path.join(skills, "example"), path.join(skills, "renamed"));
-	const host = await loadPlugin(vault, { ...data, managedLinks });
-	assert.deepEqual(linksIn(target), { renamed: path.join(skills, "renamed") });
-	assert.deepEqual(host.data().managedLinks, { [path.join(target, "renamed")]: path.join(skills, "renamed") });
+const linksIn = (dir: string) => Object.fromEntries(fs.readdirSync(dir).map((name) => [name, fs.readlinkSync(path.join(dir, name))]));
+
+test("removing all links clears them and turns sync off", async () => {
+	const { tmp, sourceDir, target, data } = fixture();
+	const host = await loadPlugin(path.join(tmp, "vault"), data);
+	assert.deepEqual(Object.keys(linksIn(target)), ["example"]);
 	host.command("remove-links");
 	assert.deepEqual(fs.readdirSync(target), []);
-});
-
-test("upgrading from 1.0 keeps a $ in a folder name literal", async () => {
-	const { tmp, vault, data } = fixture();
-	const odd = path.join(tmp, "$odd/skills");
-	fs.mkdirSync(odd, { recursive: true });
-	fs.symlinkSync(path.join(vault, "parent/skills/example"), path.join(odd, "example"), "junction");
-	fs.mkdirSync(path.join(vault, "parent/skills/fresh"));
-	fs.writeFileSync(path.join(vault, "parent/skills/fresh/SKILL.md"), "fresh");
-	const host = await loadPlugin(vault, { ...data, targets: [{ path: odd, enabled: true }] });
-	assert.deepEqual(linksIn(odd), {
-		example: path.join(vault, "parent/skills/example"),
-		fresh: path.join(vault, "parent/skills/fresh"),
-	});
-	assert.equal(host.data().agentFolders[0].path, odd.split("$").join("$$"));
-	host.command("remove-links");
-	assert.deepEqual(fs.readdirSync(odd), []);
+	assert.equal(host.data().enabled, false);
+	assert.ok(fs.existsSync(path.join(sourceDir, "example/SKILL.md")));
 });

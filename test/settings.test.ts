@@ -9,6 +9,7 @@ import { runInNewContext } from "node:vm";
 import { buildSync } from "esbuild";
 import type { Settings } from "../src/data.ts";
 import type { Target } from "../src/model.ts";
+import { toPosix } from "../src/paths.ts";
 import type { Context, Op } from "../src/sync.ts";
 
 const require = createRequire(import.meta.url);
@@ -17,44 +18,68 @@ const bundle = buildSync({
 	external: ["obsidian"], write: false,
 }).outputFiles[0].text;
 // Obsidian adds Array.prototype.remove; the bundle runs in its own realm.
-const prelude = "Array.prototype.remove = function (x) { const i = this.indexOf(x); if (i >= 0) this.splice(i, 1); };\n";
+const prelude =
+	"Array.prototype.remove = function (x) { const i = this.indexOf(x); if (i >= 0) this.splice(i, 1); };\n" +
+	"Array.prototype.add = function (x) { if (!this.includes(x)) this.push(x); };\n";
 
 interface El {
+	tag: string;
+	cls: string;
+	className: string;
 	text: string;
 	checked: boolean;
 	children: El[];
 	onchange: null | (() => unknown);
+	rows?: Row[];
 	empty(): void;
-	createDiv(options?: object): El;
-	createEl(tag: string, options?: { text?: string }): El;
+	createDiv(options?: { cls?: string; text?: string }): El;
+	createEl(tag: string, options?: { cls?: string; text?: string; type?: string }): El;
+	createSpan(options?: { cls?: string; text?: string }): El;
 	appendText(text: string): void;
 	setText(text: string): void;
+	addClass(cls: string): void;
 }
 
 const el = (onEmpty?: () => void): El => {
-	const add = (options?: { text?: string }) => {
+	const add = (tag: string, options?: { cls?: string; text?: string }) => {
 		const child = el();
+		child.tag = tag;
+		child.cls = options?.cls ?? "";
 		child.text = options?.text ?? "";
+		child.rows = node.rows;
 		node.children.push(child);
 		return child;
 	};
 	const node: El = {
-		text: "", checked: false, children: [], onchange: null,
+		tag: "div", cls: "", text: "", checked: false, children: [], onchange: null,
+		get className() { return node.cls; },
+		set className(value: string) { node.cls = value; },
 		empty() { node.children.length = 0; onEmpty?.(); },
-		createDiv: add,
-		createEl: (_tag, options) => add(options),
+		createDiv: (options) => add("div", options),
+		createEl: (tag, options) => add(tag, options),
+		createSpan: (options) => add("span", options),
 		appendText(text) { node.text += text; },
 		setText(text) { node.text = text; },
+		addClass(cls) { node.cls = `${node.cls} ${cls}`.trim(); },
 	};
 	return node;
+};
+
+const findAll = (root: El, pred: (e: El) => boolean, out: El[] = []): El[] => {
+	if (pred(root)) out.push(root);
+	for (const child of root.children) findAll(child, pred, out);
+	return out;
 };
 
 interface Control {
 	text?: string;
 	icon?: string;
 	value?: unknown;
+	placeholder?: string;
+	options?: Record<string, string>;
 	change?: (value: unknown) => unknown;
 	click?: () => unknown;
+	inputEl: El;
 }
 
 interface Row {
@@ -70,7 +95,11 @@ type Stored = Omit<Settings, "targets"> & { agentFolders: Target[] };
 
 async function openSettings(vault: string, home: string, data: object) {
 	let saved = JSON.parse(JSON.stringify(data)) as Stored;
-	let rows: Row[] = [];
+	const rows: Row[] = [];
+	interface Tab { containerEl: El; display(): void; hide(): void }
+	let currentTab: Tab | undefined;
+	const modals: { title: string; row(name: string): Row; rows(): Row[]; button(label: string): () => Promise<void> }[] = [];
+
 	const control = (row: Row) => {
 		const c: Control & Record<string, unknown> = {
 			inputEl: el(),
@@ -79,20 +108,22 @@ async function openSettings(vault: string, home: string, data: object) {
 			onClick(f: () => unknown) { c.click = f; return c; },
 			setButtonText(t: string) { c.text = t; return c; },
 			setIcon(i: string) { c.icon = i; return c; },
-			setTooltip() { return c; },
+			setTooltip(t?: string) { c.tooltip = t; return c; },
 			setCta() { return c; },
-			setPlaceholder() { return c; },
-			addOptions() { return c; },
+			setPlaceholder(p: string) { c.placeholder = p; return c; },
+			addOptions(opts: Record<string, string>) { c.options = { ...c.options, ...opts }; return c; },
+			addClass(cls: string) { c.cls = cls; return c; },
 		};
 		row.controls.push(c);
 		return c;
 	};
 	class Setting {
 		row: Row;
+		settingEl = el();
 		descEl = el();
-		constructor() {
+		constructor(parent?: El) {
 			this.row = { name: "", desc: "", heading: false, controls: [], descEl: this.descEl };
-			rows.push(this.row);
+			(parent?.rows ?? rows).push(this.row);
 		}
 		setName(name: string) { this.row.name = name; return this; }
 		setDesc(desc: string) { this.row.desc = desc; return this; }
@@ -104,24 +135,55 @@ async function openSettings(vault: string, home: string, data: object) {
 		addText(cb: (c: unknown) => void) { cb(control(this.row)); return this; }
 		addDropdown(cb: (c: unknown) => void) { cb(control(this.row)); return this; }
 	}
-	let tab: { display(): void; hide(): void } | undefined;
 	class Adapter {
 		getBasePath() { return vault; }
 	}
 	class HostPlugin {
-		app = { vault: { adapter: new Adapter(), on: () => undefined }, workspace: { onLayoutReady: (fn: () => void) => fn() } };
+		app = {
+			vault: { adapter: new Adapter(), configDir: ".obsidian", on: () => undefined },
+			workspace: { onLayoutReady: (fn: () => void) => fn() },
+		};
 		loadData() { return Promise.resolve(saved); }
 		saveData(value: Stored) { saved = JSON.parse(JSON.stringify(value)) as Stored; return Promise.resolve(); }
-		addSettingTab(value: typeof tab) { tab = value; }
+		addSettingTab(value: Tab) { currentTab = value; }
 		addCommand() {}
 		registerEvent() {}
 	}
 	class PluginSettingTab {
-		containerEl = el(() => (rows = []));
+		containerEl = el(() => { rows.length = 0; });
+		constructor() { this.containerEl.rows = rows; }
+	}
+	class Modal {
+		titleEl = el();
+		contentEl: El;
+		rows: Row[] = [];
+		constructor() {
+			this.contentEl = el(() => { this.rows.length = 0; });
+			this.contentEl.rows = this.rows;
+		}
+		open() {
+			(this as unknown as { onOpen(): void }).onOpen();
+			const list = this.rows;
+			modals.push({
+				title: this.titleEl.text,
+				rows: () => list,
+				row(name: string) {
+					const found = list.find((r) => r.name === name);
+					assert.ok(found, `no modal setting named ${name}; have ${list.map((r) => r.name).join(", ")}`);
+					return found;
+				},
+				button(label: string) {
+					const found = list.flatMap((r) => r.controls).find((c) => c.text === label);
+					assert.ok(found?.click, `no modal button ${label}`);
+					return found.click as () => Promise<void>;
+				},
+			});
+		}
+		close() { (this as unknown as { onClose?(): void }).onClose?.(); }
 	}
 	const host = {
 		Plugin: HostPlugin, FileSystemAdapter: Adapter, TFolder: class {}, Setting, PluginSettingTab,
-		Notice: class {}, Modal: class {}, AbstractInputSuggest: class {},
+		Notice: class {}, Modal, AbstractInputSuggest: class {},
 		debounce: (fn: () => void) => fn, normalizePath: (p: string) => p,
 	};
 	const module = { exports: {} as { default: new () => { onload(): Promise<void>; ctx: Context; plan(): Op[] } } };
@@ -133,7 +195,8 @@ async function openSettings(vault: string, home: string, data: object) {
 	await plugin.onload();
 	// Never look at the real home folder or environment.
 	plugin.ctx = { fs: plugin.ctx.fs, env: { home, vars: {} } };
-	tab!.display();
+	currentTab!.display();
+
 	const row = (name: string) => {
 		const found = rows.find((r) => r.name === name);
 		assert.ok(found, `no setting named ${name}; have ${rows.map((r) => r.name).join(", ")}`);
@@ -144,15 +207,34 @@ async function openSettings(vault: string, home: string, data: object) {
 		assert.ok(found?.click, `no ${label} on ${name}`);
 		return found.click;
 	};
-	return { plugin, data: () => saved, rows: () => rows, row, button };
+	const sourceHeads = () => rows.filter((r) => r.controls.some((c) => c.placeholder?.includes("my-skills")));
+	const redisplay = () => currentTab!.display();
+	const badges = () => findAll(currentTab!.containerEl, (e) => e.cls.split(/\s+/).includes("skill-hub-badge")).map((e) => e.text);
+	return {
+		plugin, data: () => saved, rows: () => rows, row, button, sourceHeads, redisplay, badges,
+		container: () => currentTab!.containerEl,
+		lastModal: () => modals.at(-1)!,
+	};
 }
 
-test("settings add a suggested profile, create its skills folder and route one skill to it", async () => {
-	const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "skill-symlinks-settings-")));
+/** Fills the path of one skill-folder card; its badge refreshes in place without redrawing the page. */
+const setSourcePath = async (ui: Awaited<ReturnType<typeof openSettings>>, index: number, value: string) => {
+	const head = ui.sourceHeads()[index];
+	assert.ok(head, `no skill folder card #${index}`);
+	await head.controls[0].change!(value);
+};
+
+test("settings add skill folders, route a skill, add a suggested Claude profile, and override one skill", async () => {
+	const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "skill-hub-settings-")));
 	const vault = path.join(tmp, "vault");
 	const home = path.join(tmp, "home");
-	fs.mkdirSync(path.join(vault, "skills/example"), { recursive: true });
-	fs.writeFileSync(path.join(vault, "skills/example/SKILL.md"), "");
+	const source = path.join(tmp, "projects/skills");
+	const single = path.join(tmp, "projects/solo-skill");
+	fs.mkdirSync(path.join(source, "example"), { recursive: true });
+	fs.writeFileSync(path.join(source, "example/SKILL.md"), "");
+	fs.mkdirSync(path.join(source, "draft"), { recursive: true });
+	fs.mkdirSync(single, { recursive: true });
+	fs.writeFileSync(path.join(single, "SKILL.md"), "");
 	fs.mkdirSync(path.join(home, ".claude/projects"), { recursive: true });
 	fs.mkdirSync(path.join(home, ".claude/skills"));
 	for (const profile of [".claude-work", ".claude-old"]) {
@@ -161,91 +243,186 @@ test("settings add a suggested profile, create its skills folder and route one s
 	}
 	// Sync stays off, so nothing is linked while the settings are edited.
 	const ui = await openSettings(vault, home, {
-		version: 2, enabled: false, skillsFolder: "skills", requireSkillMd: true,
-		targets: [{ id: "claude", label: "Claude Code", kind: "claude", path: "~/.claude", enabled: true }],
-		groups: [{ folder: "", routing: { mode: "all", except: [] } }],
+		version: 3, enabled: false, requireSkillMd: true, sources: [],
+		agentFolders: [{ id: "claude", label: "Claude Code", kind: "claude", path: "~/.claude", enabled: true }],
+		skillRouting: {}, hiddenSuggestions: [], managedLinks: {},
 	});
+	const tilde = (...parts: string[]) => path.join("~", ...parts);
 
-	assert.match(ui.row("Claude Code").desc, /^Claude profile: ~[\\/]\.claude[\\/]skills$/);
-	assert.ok(ui.row("Suggested folders").heading);
-	await ui.button("Claude Code (work)", "Add")();
+	assert.equal(ui.row("技能目录").heading, true);
+	assert.equal(ui.sourceHeads().length, 0);
+	await ui.button("技能目录", "添加目录")();
+	assert.equal(ui.sourceHeads().length, 1);
+	assert.deepEqual(ui.badges(), ["请输入目录路径"]);
+
+	await setSourcePath(ui, 0, source);
+	assert.deepEqual(ui.badges(), ["技能集合 · 找到 1 个 Skill"]);
+	assert.match(ui.row("分发到").desc, /以后新增的 Agent 目录也会自动收到这些 Skill/);
+
+	await ui.button("技能目录", "添加目录")();
+	await setSourcePath(ui, 1, single);
+	assert.deepEqual(ui.badges(), ["技能集合 · 找到 1 个 Skill", "单个 Skill · 含 SKILL.md"]);
+	assert.match(ui.data().sources[1].path, /solo-skill/);
+
+	assert.match(ui.row("Claude Code").desc, new RegExp(`^Claude 配置目录：${tilde(".claude", "skills").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+	assert.ok(ui.row("电脑上发现的目录").heading);
+	await ui.button("Claude Code（work）", "添加")();
 	assert.deepEqual(ui.data().agentFolders.at(-1), {
-		id: "claude-work", label: "Claude Code (work)", kind: "claude", path: path.join("~", ".claude-work"), enabled: true,
+		id: "claude-work", label: "Claude Code（work）", kind: "claude", path: path.join("~", ".claude-work"), enabled: true,
 	});
-	assert.match(ui.row("Claude Code (work)").desc, /No skills folder yet/);
-	ui.button("Claude Code (work)", "Create skills folder")();
+	assert.match(ui.row("Claude Code（work）").desc, /还没有 skills 子目录/);
+	ui.button("Claude Code（work）", "创建 skills 子目录")();
 	assert.ok(fs.statSync(path.join(home, ".claude-work/skills")).isDirectory());
 
-	await ui.button("Claude Code (old)", "x")();
+	await ui.button("Claude Code（old）", "x")();
 	assert.deepEqual(ui.data().hiddenSuggestions, [path.join("~", ".claude-old")]);
-	assert.equal(ui.rows().some((r) => r.name === "Claude Code (old)"), false);
+	assert.equal(ui.rows().some((r) => r.name === "Claude Code（old）"), false);
 
+	// The skill list shows both skills; only example has SKILL.md in the set folder.
+	assert.equal(ui.rows().some((r) => r.name === "draft"), false);
 	const dropdown = ui.row("example").controls[0];
 	assert.equal(dropdown.value, "group");
+	assert.equal(ui.row("example").desc, tildifyPath(path.join(source, "example"), home));
 	await dropdown.change!("custom");
-	assert.deepEqual(ui.data().skillRouting, { "skills/example": { mode: "only", only: ["claude", "claude-work"] } });
-	const [claude] = ui.row("example").descEl.children[0].children;
+	const key = toPosix(path.join(source, "example"));
+	assert.deepEqual(ui.data().skillRouting[key], { mode: "only", only: ["claude", "claude-work"] });
+	const [claude, work] = ui.row("example").descEl.children[0].children;
 	assert.equal(claude.text, "Claude Code");
+	assert.equal(work.text, "Claude Code（work）");
 	claude.children[0].checked = false;
 	await claude.children[0].onchange!();
-	assert.deepEqual(ui.data().skillRouting["skills/example"], { mode: "only", only: ["claude-work"] });
-	// The plan comes from the bundle's realm; compare plain copies.
-	assert.deepEqual(
-		JSON.parse(JSON.stringify(ui.plugin.plan().map((op) => [op.kind, op.link]))),
-		[["create", path.join(home, ".claude-work/skills/example")]],
-	);
+	assert.deepEqual(ui.data().skillRouting[key], { mode: "only", only: ["claude-work"] });
+	// The plan comes from the bundle's realm; compare plain copies. solo-skill follows its source (all targets).
+	const workExample = path.join(home, ".claude-work/skills/example");
+	const claudeSolo = path.join(home, ".claude/skills/solo-skill");
+	const workSolo = path.join(home, ".claude-work/skills/solo-skill");
+	const planned = JSON.parse(JSON.stringify(ui.plugin.plan().map((op) => [op.kind, op.link]))) as [string, string][];
+	assert.deepEqual(planned.sort(), [["create", claudeSolo], ["create", workExample], ["create", workSolo]].sort());
 
-	await ui.button("Claude Code (work)", "trash")();
+	// Removing the target also strips it from every route.
+	await ui.button("Claude Code（work）", "trash")();
 	assert.deepEqual(ui.data().agentFolders.map((t) => t.id), ["claude"]);
-	assert.deepEqual(ui.data().skillRouting["skills/example"], { mode: "only", only: [] });
-	assert.ok(ui.rows().some((r) => r.name === "Claude Code (work)" && r.controls.some((c) => c.text === "Add")));
+	assert.deepEqual(ui.data().skillRouting[key], { mode: "only", only: [] });
+	assert.ok(ui.rows().some((r) => r.name === "Claude Code（work）" && r.controls.some((c) => c.text === "添加")));
+});
+
+/** Mirrors the plugin's display form for a path under the home folder. */
+function tildifyPath(p: string, home: string): string {
+	const rel = path.relative(home, p);
+	return rel && !rel.startsWith("..") && !path.isAbsolute(rel) ? path.join("~", rel) : p;
+}
+
+test("the add-target dialog creates a folder target and the edit dialog renames it", async () => {
+	const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "skill-hub-settings-")));
+	const vault = path.join(tmp, "vault");
+	const home = path.join(tmp, "home");
+	fs.mkdirSync(home, { recursive: true });
+	const ui = await openSettings(vault, home, {
+		version: 3, enabled: false, requireSkillMd: true, sources: [],
+		agentFolders: [], skillRouting: {}, hiddenSuggestions: [], managedLinks: {},
+	});
+	await ui.button("Agent 目录（分发路径）", "添加目录")();
+	let modal = ui.lastModal();
+	assert.equal(modal.title, "添加 Agent 目录");
+	assert.equal(modal.row("类型").controls[0].value, "claude");
+	await modal.row("类型").controls[0].change!("folder");
+	modal = ui.lastModal();
+	assert.match(modal.row("类型").desc, /Agent 直接读取技能的目录/);
+	await modal.row("目录路径").controls[0].change!("~/.my-agent/skills");
+	await modal.row("名称").controls[0].change!("我的 Agent");
+	await modal.button("添加")();
+	assert.deepEqual(ui.data().agentFolders, [
+		{ id: "my-agent", label: "我的 Agent", kind: "folder", path: "~/.my-agent/skills", enabled: true },
+	]);
+
+	ui.button("我的 Agent", "pencil")();
+	modal = ui.lastModal();
+	assert.equal(modal.title, "编辑 Agent 目录");
+	assert.equal(modal.row("目录路径").controls[0].value, "~/.my-agent/skills");
+	await modal.row("名称").controls[0].change!("另一个名字");
+	await modal.button("保存")();
+	assert.deepEqual(ui.data().agentFolders.map((t) => [t.id, t.label]), [["my-agent", "另一个名字"]]);
 });
 
 test("settings suggest Antigravity's skills folder once it exists", async () => {
-	const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "skill-symlinks-settings-")));
+	const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "skill-hub-settings-")));
 	const vault = path.join(tmp, "vault");
 	const home = path.join(tmp, "home");
-	fs.mkdirSync(path.join(vault, "skills"), { recursive: true });
 	fs.mkdirSync(path.join(home, ".agents/skills"), { recursive: true });
 	const data = {
-		version: 2, enabled: false, skillsFolder: "skills", requireSkillMd: true,
-		targets: [{ id: "agents", label: "Shared agent skills", kind: "folder", path: "~/.agents/skills", enabled: true }],
-		groups: [{ folder: "", routing: { mode: "all", except: [] } }],
+		version: 3, enabled: false, requireSkillMd: true, sources: [],
+		agentFolders: [{ id: "agents", label: "共享 Agent 目录", kind: "folder", path: "~/.agents/skills", enabled: true }],
+		skillRouting: {}, hiddenSuggestions: [], managedLinks: {},
 	};
 	assert.equal((await openSettings(vault, home, data)).rows().some((r) => r.name === "Antigravity"), false);
 
 	fs.mkdirSync(path.join(home, ".gemini/config/skills"), { recursive: true });
 	const ui = await openSettings(vault, home, data);
-	assert.equal(ui.row("Antigravity").desc, "Skills folder: ~/.gemini/config/skills");
-	await ui.button("Antigravity", "Add")();
+	assert.equal(ui.row("Antigravity").desc, "技能目录：~/.gemini/config/skills");
+	await ui.button("Antigravity", "添加")();
 	assert.deepEqual(ui.data().agentFolders.at(-1), {
 		id: "antigravity", label: "Antigravity", kind: "folder", path: "~/.gemini/config/skills", enabled: true,
 	});
-	assert.equal(ui.rows().some((r) => r.name === "Antigravity" && r.controls.some((c) => c.text === "Add")), false);
+	assert.equal(ui.rows().some((r) => r.name === "Antigravity" && r.controls.some((c) => c.text === "添加")), false);
 });
 
 test("settings show folders reached through a symlink as one, and hand a lost custom choice to a renamed skill", async () => {
-	const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "skill-symlinks-settings-")));
+	const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "skill-hub-settings-")));
 	const vault = path.join(tmp, "vault");
 	const home = path.join(tmp, "home");
-	fs.mkdirSync(path.join(vault, "skills/diary"), { recursive: true });
-	fs.writeFileSync(path.join(vault, "skills/diary/SKILL.md"), "");
+	const source = path.join(tmp, "projects/skills");
+	fs.mkdirSync(path.join(source, "diary"), { recursive: true });
+	fs.writeFileSync(path.join(source, "diary/SKILL.md"), "");
 	fs.mkdirSync(path.join(home, ".agents/skills"), { recursive: true });
 	fs.mkdirSync(path.join(home, ".claude/projects"), { recursive: true });
 	fs.symlinkSync(path.join(home, ".agents/skills"), path.join(home, ".claude/skills"), "junction");
+	const oldKey = toPosix(path.join(source, "journal"));
 	const ui = await openSettings(vault, home, {
-		version: 2, enabled: false, skillsFolder: "skills", requireSkillMd: true,
+		version: 3, enabled: false, requireSkillMd: true,
+		sources: [{ path: source, routing: { mode: "all", except: [] } }],
 		agentFolders: [
-			{ id: "agents", label: "Shared agent skills", kind: "folder", path: "~/.agents/skills", enabled: true },
+			{ id: "agents", label: "共享 Agent 目录", kind: "folder", path: "~/.agents/skills", enabled: true },
 			{ id: "claude", label: "Claude Code", kind: "claude", path: "~/.claude", enabled: true },
 		],
-		groups: [{ folder: "", routing: { mode: "all", except: [] } }],
 		// The skill was renamed from journal to diary outside Obsidian.
-		skillRouting: { "skills/journal": { mode: "only", only: ["claude"] } },
+		skillRouting: { [oldKey]: { mode: "only", only: ["claude"] } },
+		hiddenSuggestions: [], managedLinks: {},
 	});
-	assert.match(ui.row("Claude Code").desc, /Same folder as Shared agent skills/);
-	assert.match(ui.row("skills/journal").desc, /not linked until you choose: diary/);
-	await ui.button("skills/journal", "Use for diary")();
-	assert.deepEqual(ui.data().skillRouting, { "skills/diary": { mode: "only", only: ["claude"] } });
-	assert.equal(ui.rows().some((r) => r.name === "skills/journal"), false);
+	assert.match(ui.row("Claude Code").desc, /与「共享 Agent 目录」是同一目录/);
+	const missingName = showKeyForTest(oldKey, home);
+	assert.match(ui.row(missingName).desc, /旁边的新 Skill 暂不分发，直到你选择：diary/);
+	await ui.button(missingName, "用于 diary")();
+	assert.deepEqual(ui.data().skillRouting, { [toPosix(path.join(source, "diary"))]: { mode: "only", only: ["claude"] } });
+	assert.equal(ui.rows().some((r) => r.name === missingName), false);
+});
+
+function showKeyForTest(key: string, home: string): string {
+	return tildifyPath(key.split("/").join(path.sep), home);
+}
+
+test("source cards report missing folders, unresolved variables and find no skills, and can be removed", async () => {
+	const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "skill-hub-settings-")));
+	const vault = path.join(tmp, "vault");
+	const home = path.join(tmp, "home");
+	fs.mkdirSync(home, { recursive: true });
+	const missing = path.join(tmp, "no-such-folder");
+	const emptySet = path.join(tmp, "empty-set");
+	fs.mkdirSync(emptySet, { recursive: true });
+	const ui = await openSettings(vault, home, {
+		version: 3, enabled: false, requireSkillMd: true,
+		sources: [
+			{ path: missing, routing: { mode: "all", except: [] } },
+			{ path: emptySet, routing: { mode: "all", except: [] } },
+		],
+		agentFolders: [], skillRouting: {}, hiddenSuggestions: [], managedLinks: {},
+	});
+	assert.deepEqual(ui.badges(), ["找不到该目录", "技能集合 · 找到 0 个 Skill"]);
+	await setSourcePath(ui, 1, "$NOPE_VAR/skills");
+	assert.deepEqual(ui.badges()[1], "无法读取：环境变量 $NOPE_VAR 未在 Obsidian 的环境中设置");
+
+	// Deleting a card removes it from settings; closing settings saves and syncs nothing while off.
+	const firstHead = ui.sourceHeads()[0];
+	await firstHead.controls[1].click!();
+	assert.deepEqual(ui.data().sources.map((s) => s.path), ["$NOPE_VAR/skills"]);
+	assert.equal(ui.sourceHeads().length, 1);
 });

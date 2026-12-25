@@ -11,7 +11,7 @@ const VARIABLE = /\$\$|\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)
 // error, not "".
 export function resolvePath(value: string, env: Env): Resolved {
 	let p = value.trim();
-	if (!p) return { error: "no path" };
+	if (!p) return { error: "未填写路径" };
 	const missing = new Set<string>();
 	p = p.replace(VARIABLE, (match: string, braced?: string, bare?: string) => {
 		if (match === "$$") return "$";
@@ -20,9 +20,9 @@ export function resolvePath(value: string, env: Env): Resolved {
 		if (!found) missing.add(name);
 		return found ?? match;
 	});
-	if (missing.size) return { error: `$${[...missing].join(", $")} is not set in Obsidian's environment` };
+	if (missing.size) return { error: `环境变量 ${[...missing].map((n) => "$" + n).join("、")} 未在 Obsidian 的环境中设置` };
 	if (p === "~" || p.startsWith("~/") || p.startsWith("~\\")) p = path.join(env.home, p.slice(1));
-	if (!path.isAbsolute(p)) return { error: "not an absolute path" };
+	if (!path.isAbsolute(p)) return { error: "不是绝对路径" };
 	return { path: path.resolve(p) };
 }
 

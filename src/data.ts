@@ -1,22 +1,19 @@
-// Stored settings: defaults, validation and migration from earlier formats. No Obsidian imports.
-import * as path from "path";
-import { type Group, type Routing, type Target, defaultTargets, targetFor, uniqueId } from "./model.ts";
-import { literalPath } from "./paths.ts";
+// Stored settings: defaults, validation and the current format. No Obsidian imports.
+import { type Routing, type Source, type Target, defaultTargets, uniqueId } from "./model.ts";
 
-export const SETTINGS_VERSION = 2;
+export const SETTINGS_VERSION = 3;
 
-// Targets are stored under their own key from version 2 on. Version 1.0 reads only "targets" and
-// starts with none when it is missing, so it does nothing with newer settings instead of misreading them.
+// Targets are stored under their own key. Older versions ("targets", and 1.0's bare path list) are read
+// as well as possible, but settings from before version 3 (single vault skills folder, groups) are not migrated.
 const TARGETS_KEY = "agentFolders";
 
 export interface Settings {
 	version: number;
 	enabled: boolean;
-	skillsFolder: string;
 	requireSkillMd: boolean;
+	sources: Source[];
 	targets: Target[];
-	groups: Group[];
-	skillRouting: Record<string, Routing>; // vault-relative skill folder -> routing that replaces its group's
+	skillRouting: Record<string, Routing>; // absolute skill folder path with "/" separators -> routing that replaces its source's
 	hiddenSuggestions: string[]; // suggested folders the user dismissed
 	managedLinks: Record<string, string>;
 }
@@ -24,10 +21,9 @@ export interface Settings {
 export const defaultSettings = (): Settings => ({
 	version: SETTINGS_VERSION,
 	enabled: false,
-	skillsFolder: "",
 	requireSkillMd: true,
+	sources: [],
 	targets: defaultTargets(),
-	groups: [{ folder: "", routing: { mode: "all", except: [] } }],
 	skillRouting: {},
 	hiddenSuggestions: [],
 	managedLinks: {},
@@ -48,66 +44,13 @@ function routing(value: unknown): Routing {
 	return { mode: "all", except: isObject(value) ? strings(value.except) : [] };
 }
 
-// 1.0.x read a path as written, expanding only a leading "~/". A path that was absolute that way named a
-// real folder, so a "$" in it stays a "$". Any other path could never be linked, and now expands.
-const fromV1Path = (written: string, converted: string): string =>
-	written === "~" || written.startsWith("~/") || path.isAbsolute(written) ? literalPath(converted) : converted;
-
-/**
- * 1.0.x stored targets as skills folder paths and groups as lists of target paths to skip.
- * Paths keep their meaning: ~/.claude/skills becomes the Claude Code config folder ~/.claude, whose
- * skills folder is the same folder, and skip lists become exclusions, so targets added later still get
- * every group, as before.
- */
-function fromV1(raw: Raw): Settings {
+function parseTargets(value: unknown): Target[] {
 	const targets: Target[] = [];
-	const idByPath = new Map<string, string>();
-	for (const entry of list(raw.targets)) {
-		if (!isObject(entry) || typeof entry.path !== "string" || idByPath.has(entry.path)) continue;
-		const target = targetFor(entry.path, "auto", targets.map((t) => t.id));
-		target.path = fromV1Path(entry.path, target.path);
-		// 1.0.x skipped a target unless `enabled` was true.
-		target.enabled = entry.enabled === true;
-		targets.push(target);
-		idByPath.set(entry.path, target.id);
-	}
-	const groups: Group[] =
-		raw.groups === undefined
-			? defaultSettings().groups
-			: list(raw.groups)
-					.filter(isObject)
-					.filter((g) => typeof g.folder === "string")
-					.map((g) => ({
-						folder: g.folder as string,
-						routing: {
-							mode: "all",
-							except: [...new Set(strings(g.skip).flatMap((p) => idByPath.get(p) ?? []))],
-						},
-					}));
-	return {
-		version: SETTINGS_VERSION,
-		enabled: flag(raw.enabled, false),
-		skillsFolder: text(raw.skillsFolder, ""),
-		requireSkillMd: flag(raw.requireSkillMd, true),
-		targets,
-		groups,
-		skillRouting: {},
-		hiddenSuggestions: [],
-		managedLinks: stringRecord(raw.managedLinks),
-	};
-}
-
-function fromV2(raw: Raw): Settings {
-	// Unknown fields from a newer version survive a round trip: on the settings, targets and groups.
-	// Builds of 1.1.0 before its release stored targets as "targets".
-	const { [TARGETS_KEY]: stored, targets: early, ...rest } = raw;
-	const targets: Target[] = [];
-	for (const entry of list(stored ?? early)) {
+	for (const entry of list(value)) {
 		if (!isObject(entry) || typeof entry.path !== "string") continue;
 		const taken = targets.map((t) => t.id);
 		const id = typeof entry.id === "string" && entry.id && !taken.includes(entry.id) ? entry.id : uniqueId(entry.path, taken);
 		targets.push({
-			...entry,
 			id,
 			label: text(entry.label, entry.path),
 			kind: entry.kind === "claude" ? "claude" : "folder",
@@ -115,21 +58,32 @@ function fromV2(raw: Raw): Settings {
 			enabled: flag(entry.enabled, true),
 		});
 	}
-	const groups = list(raw.groups)
-		.filter(isObject)
-		.filter((g) => typeof g.folder === "string")
-		.map((g) => ({ ...g, folder: g.folder as string, routing: routing(g.routing) }));
+	return targets;
+}
+
+function parseSources(value: unknown): Source[] {
+	const sources: Source[] = [];
+	const seen = new Set<string>();
+	for (const entry of list(value)) {
+		if (!isObject(entry) || typeof entry.path !== "string") continue;
+		const path = entry.path.trim();
+		if (!path || seen.has(path)) continue;
+		seen.add(path);
+		sources.push({ path, routing: routing(entry.routing) });
+	}
+	return sources;
+}
+
+function fromData(raw: Raw): Settings {
 	const skillRouting = isObject(raw.skillRouting)
 		? Object.fromEntries(Object.entries(raw.skillRouting).map(([key, value]) => [key, routing(value)]))
 		: {};
 	return {
-		...rest,
-		version: Math.max(SETTINGS_VERSION, typeof raw.version === "number" ? raw.version : 0),
+		version: SETTINGS_VERSION,
 		enabled: flag(raw.enabled, false),
-		skillsFolder: text(raw.skillsFolder, ""),
 		requireSkillMd: flag(raw.requireSkillMd, true),
-		targets,
-		groups,
+		sources: parseSources(raw.sources),
+		targets: parseTargets(raw[TARGETS_KEY] ?? raw.targets),
 		skillRouting,
 		hiddenSuggestions: strings(raw.hiddenSuggestions),
 		managedLinks: stringRecord(raw.managedLinks),
@@ -143,12 +97,12 @@ export function toData(settings: Settings): Record<string, unknown> {
 }
 
 /**
- * Settings from saved data, and whether saving them would change the data. Older formats are converted
- * in memory only; the plugin writes the current format with the first change or sync record.
+ * Settings from saved data, and whether saving them would change the data. Broken entries are repaired
+ * in memory; the plugin writes the current format with the first change or sync record.
  */
 export function loadSettings(data: unknown): { settings: Settings; changed: boolean } {
 	// A fresh install links nothing until sync is turned on; a missing folder is skipped until it exists.
 	if (!isObject(data)) return { settings: defaultSettings(), changed: false };
-	const settings = data.version === undefined ? fromV1(data) : fromV2(data);
+	const settings = fromData(data);
 	return { settings, changed: JSON.stringify(toData(settings)) !== JSON.stringify(data) };
 }

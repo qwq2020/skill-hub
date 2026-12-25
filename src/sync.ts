@@ -3,18 +3,15 @@
 import * as os from "os";
 import * as path from "path";
 import { type Env, type FileSystem, nodeEnv, nodeFs } from "./fsys.ts";
-import { type Group, type Routing, type Target, resolveTarget, routes } from "./model.ts";
-import { entryKey, folderKey, inside, pathKey, samePath, tildify, toPosix } from "./paths.ts";
+import { type Routing, type Source, type Target, resolveTarget, routes } from "./model.ts";
+import { entryKey, folderKey, pathKey, resolvePath, samePath, tildify, toPosix } from "./paths.ts";
 
 export interface SyncConfig {
-	vaultPath: string;
-	skillsFolder: string; // vault-relative; "" is the vault root
 	requireSkillMd: boolean;
+	sources: Source[];
 	targets: Target[];
-	groups: Group[];
-	skillRouting?: Record<string, Routing>; // vault-relative skill folder -> routing that replaces its group's
-	managedLinks?: Record<string, string>; // last observed link -> source, persisted across vault moves
-	configDir?: string; // Obsidian's config folder name, which marks a vault nested inside this one
+	skillRouting?: Record<string, Routing>; // absolute skill folder path with "/" separators -> routing that replaces its source's
+	managedLinks?: Record<string, string>; // last observed link -> source, persisted across moves
 }
 
 export interface Context {
@@ -26,9 +23,18 @@ export const nodeContext = (): Context => ({ fs: nodeFs, env: nodeEnv() });
 
 export interface Skill {
 	name: string; // the link name
-	source: string; // absolute folder path
-	key: string; // vault-relative folder path with "/" separators, used for per-skill routing
-	group: Group;
+	dir: string; // absolute folder path
+	key: string; // absolute folder path with "/" separators, used for per-skill routing
+	routing: Routing; // default routing of the source folder it was found in
+}
+
+/** What one configured source folder turned out to be. */
+export interface SourceInfo {
+	source: Source;
+	state: "empty" | "error" | "missing" | "single" | "set";
+	dir?: string; // resolved absolute path, when the path could be resolved
+	error?: string; // why the source is skipped
+	skills: Skill[];
 }
 
 // `target` is the id of the target the link belongs to, or null for a folder that is no longer a target
@@ -51,32 +57,72 @@ const linksTo = (fs: FileSystem, link: string, source: string): boolean => fs.ki
 const sameName = (a: string, b: string): boolean =>
 	os.platform() === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
 
-export const effectiveRouting = (cfg: Pick<SyncConfig, "skillRouting">, skill: Skill): Routing =>
-	cfg.skillRouting?.[skill.key] ?? skill.group.routing;
+const hasSkillMd = (fs: FileSystem, dir: string): boolean => fs.exists(path.join(dir, "SKILL.md"));
 
-/** Every skill folder in the configured groups, in group order. */
-export function listSkills(cfg: SyncConfig, fs: FileSystem): Skill[] {
-	const root = path.join(cfg.vaultPath, cfg.skillsFolder);
-	const groupDirs = cfg.groups.map((g) => path.join(root, g.folder));
+const skillAt = (source: Source, dir: string, name: string): Skill => ({
+	name,
+	dir,
+	key: toPosix(dir),
+	routing: source.routing,
+});
+
+/**
+ * Reads one configured source folder. A folder that has SKILL.md itself is one skill; otherwise each
+ * direct subfolder is a skill (only subfolders with SKILL.md when requireSkillMd is on). A missing
+ * folder yields no skills until it exists.
+ */
+export function scanSource(source: Source, requireSkillMd: boolean, { fs, env }: Context): SourceInfo {
+	const written = source.path.trim();
+	if (!written) return { source, state: "empty", skills: [] };
+	const resolved = resolvePath(written, env);
+	if (resolved.error !== undefined) return { source, state: "error", error: resolved.error, skills: [] };
+	const dir = resolved.path;
+	if (!fs.isDir(dir)) return { source, state: "missing", dir, skills: [] };
+	if (hasSkillMd(fs, dir)) return { source, state: "single", dir, skills: [skillAt(source, dir, path.basename(dir))] };
+	const names = fs.list(dir);
+	if (names === null) return { source, state: "error", dir, error: "无法读取该目录", skills: [] };
 	const skills: Skill[] = [];
-	for (const group of cfg.groups) {
-		const dir = path.join(root, group.folder);
-		for (const name of fs.list(dir) ?? []) {
-			const source = path.join(dir, name);
-			if (name.startsWith(".") || fs.kind(source) !== "dir") continue;
-			// A group folder (or a folder containing one) is never a skill itself.
-			if (groupDirs.some((d) => samePath(d, source) || inside(source, d))) continue;
-			if (cfg.requireSkillMd && !fs.exists(path.join(source, "SKILL.md"))) continue;
-			skills.push({ name, source, key: toPosix(path.relative(cfg.vaultPath, source)), group });
+	for (const name of names.sort()) {
+		if (name.startsWith(".")) continue;
+		const child = path.join(dir, name);
+		if (fs.kind(child) !== "dir") continue;
+		if (requireSkillMd && !hasSkillMd(fs, child)) continue;
+		skills.push(skillAt(source, child, name));
+	}
+	return { source, state: "set", dir, skills };
+}
+
+// Skills from several sources, in source order. The same folder reached twice (for example when a
+// parent folder and one of its children are both listed) counts once, under the first source.
+function collectSkills(infos: SourceInfo[], fs: FileSystem): Skill[] {
+	const skills: Skill[] = [];
+	const seen = new Set<string>();
+	for (const info of infos) {
+		for (const skill of info.skills) {
+			const key = folderKey(fs, skill.dir);
+			if (seen.has(key)) continue;
+			seen.add(key);
+			skills.push(skill);
 		}
 	}
 	return skills;
 }
 
+/** Every skill folder found in the configured sources, in source order. */
+export function listSkills(cfg: Pick<SyncConfig, "sources" | "requireSkillMd">, ctx: Context): Skill[] {
+	return collectSkills(cfg.sources.map((source) => scanSource(source, cfg.requireSkillMd, ctx)), ctx.fs);
+}
+
+export const effectiveRouting = (cfg: Pick<SyncConfig, "skillRouting">, skill: Skill): Routing =>
+	cfg.skillRouting?.[skill.key] ?? skill.routing;
+
+// Shown path for a skill routing key (stored with "/" separators).
+const shownKey = (key: string, home: string): string => tildify(key.split("/").join(path.sep), home);
+
 /**
- * Per-skill routing is keyed by the skill's vault path and follows renames made in Obsidian. A rename
- * made elsewhere (Finder, git, a sync client) looks like one skill gone and a new one, which would
- * fall back to its group's routing. So while a per-skill choice has no skill, new skills in the same
+ * Per-skill routing is keyed by the skill's absolute path and follows renames made in Obsidian. A rename
+ * made elsewhere (Explorer, git, a sync client) looks like one skill gone and a new one, which would
+ * fall back to its source's routing. So while a per-skill choice has no skill, new skills in the same
  * folder are held back, linked nowhere, until the choice is moved to one of them or forgotten.
  * "New" means no recorded link points to it yet. Returns skill key -> the orphaned key holding it.
  */
@@ -88,7 +134,7 @@ export function heldSkills(cfg: Pick<SyncConfig, "skillRouting" | "managedLinks"
 	if (!orphans.length) return held;
 	const linked = new Set(Object.values(cfg.managedLinks ?? {}).map(pathKey));
 	for (const skill of skills) {
-		if (overrides[skill.key] || linked.has(pathKey(skill.source))) continue;
+		if (overrides[skill.key] || linked.has(pathKey(skill.dir))) continue;
 		const orphan = orphans.find((key) => path.posix.dirname(key) === path.posix.dirname(skill.key));
 		if (orphan) held.set(skill.key, orphan);
 	}
@@ -136,39 +182,29 @@ function targetFolders(cfg: SyncConfig, { fs, env }: Context, off: (t: Target) =
 }
 
 /**
- * Which links belong to this vault. A link this plugin made is named after the folder it points to.
- * Inside this vault that folder is ours when it is a skill folder (directly inside a group folder, or
- * anywhere under the skills folder when one is set), when it is gone (renamed or deleted), or when the
- * link is recorded. Outside the vault only a recorded link whose destination is gone is ours, so it can
- * be repaired after a vault move. Links into a vault nested inside this one, and other links into this
- * vault, are never ours.
- *
- * A nested vault is a folder with its own config folder. The skills folder, the group folders and the
- * folders above them never count as one: this vault's own skills are inside them, for example when a
- * parent of the skills folder was once opened as a vault of its own, as 1.0 treated it.
+ * Which links belong to this plugin. Links are always named after the skill folder they point to.
+ * A link in a target folder is ours when:
+ * - it was recorded by an earlier sync pointing at the same place;
+ * - it points at a skill folder that one of the configured sources lists right now;
+ * - it is broken, and points at a skill slot of a configured source (a source root that was itself a
+ *   skill folder, or a direct child of a source root) — a skill renamed or deleted outside Obsidian.
+ * Everything else is left alone: links into other folders of a project, links repointed elsewhere,
+ * and broken links in places no source points to.
  */
-function ownership(cfg: SyncConfig, fs: FileSystem): (link: string, dest: string) => boolean {
+function ownership(cfg: SyncConfig, { fs, env }: Context, skills: Skill[]): (link: string, dest: string) => boolean {
 	const recorded = new Map(Object.entries(cfg.managedLinks ?? {}).map(([link, dest]) => [entryKey(fs, link), pathKey(dest)]));
-	const root = path.join(cfg.vaultPath, cfg.skillsFolder);
-	const groupDirs = cfg.groups.map((g) => path.join(root, g.folder));
-	const configured = [root, ...groupDirs];
-	const holdsSkills = (dir: string): boolean => configured.some((d) => samePath(d, dir) || inside(dir, d));
-	const { configDir } = cfg;
-	const inVault = (dest: string): boolean => {
-		if (!inside(cfg.vaultPath, dest)) return false;
-		if (configDir)
-			for (let dir = path.dirname(dest); inside(cfg.vaultPath, dir); dir = path.dirname(dir))
-				if (!holdsSkills(dir) && fs.kind(path.join(dir, configDir)) === "dir") return false;
-		return true;
-	};
-	const skillFolder = (dest: string): boolean =>
-		(cfg.skillsFolder !== "" && inside(root, dest)) || groupDirs.some((d) => samePath(d, path.dirname(dest)));
+	const listed = new Set(skills.map((skill) => pathKey(skill.dir)));
+	const roots: string[] = [];
+	for (const source of cfg.sources) {
+		const resolved = resolvePath(source.path.trim(), env);
+		if (resolved.error === undefined) roots.push(resolved.path);
+	}
 	return (link, dest) => {
 		if (!sameName(path.basename(link), path.basename(dest))) return false;
-		const isRecorded = recorded.get(entryKey(fs, link)) === pathKey(dest);
-		if (inVault(dest))
-			return isRecorded || skillFolder(dest) || !fs.exists(dest);
-		return isRecorded && !inside(cfg.vaultPath, dest) && !fs.exists(dest);
+		if (recorded.get(entryKey(fs, link)) === pathKey(dest)) return true;
+		if (listed.has(pathKey(dest))) return true;
+		if (!fs.exists(dest) && roots.some((root) => samePath(dest, root) || samePath(path.dirname(dest), root))) return true;
+		return false;
 	};
 }
 
@@ -179,8 +215,6 @@ function ownership(cfg: SyncConfig, fs: FileSystem): (link: string, dest: string
  */
 export function plan(cfg: SyncConfig, ctx: Context = nodeContext(), options: PlanOptions = {}): Op[] {
 	const { fs, env } = ctx;
-	// The adapter may still refer to the old vault path until Obsidian reopens it.
-	if (!fs.isDir(cfg.vaultPath)) return [];
 	const disable = options.disable;
 	const off = (t: Target) => !t.enabled || disable === "all" || (disable?.includes(t.id) ?? false);
 	const { folders, unresolved } = targetFolders(cfg, ctx, off);
@@ -188,9 +222,20 @@ export function plan(cfg: SyncConfig, ctx: Context = nodeContext(), options: Pla
 	const shown = (p: string) => tildify(p, env.home);
 	for (const { target, error } of unresolved)
 		if (!off(target))
-			conflicts.push({ kind: "conflict", target: target.id, name: "", link: target.path, reason: `${error}, so this folder is skipped` });
+			conflicts.push({ kind: "conflict", target: target.id, name: "", link: target.path, reason: `${error}，因此跳过该目录` });
 
-	const skills = listSkills(cfg, fs);
+	const infos = cfg.sources.map((source) => scanSource(source, cfg.requireSkillMd, ctx));
+	for (const info of infos)
+		if (info.state === "error")
+			conflicts.push({
+				kind: "conflict",
+				target: null,
+				name: "",
+				link: info.dir ?? info.source.path,
+				reason: `${info.error}，因此跳过该目录`,
+			});
+
+	const skills = collectSkills(infos, fs);
 	const held = heldSkills(cfg, skills);
 	for (const skill of skills) {
 		const orphan = held.get(skill.key);
@@ -199,8 +244,8 @@ export function plan(cfg: SyncConfig, ctx: Context = nodeContext(), options: Pla
 				kind: "conflict",
 				target: null,
 				name: skill.name,
-				link: skill.source,
-				reason: `not linked anywhere yet: custom folders are kept for ${orphan}, which is no longer found. In the plugin settings, use them for this skill or forget them`,
+				link: skill.dir,
+				reason: `暂不分发：单独设置仍为 ${shownKey(orphan, env.home)} 保留，但已找不到该 Skill。请在插件设置中把它用于这个 Skill，或忽略它`,
 			});
 			continue;
 		}
@@ -210,16 +255,16 @@ export function plan(cfg: SyncConfig, ctx: Context = nodeContext(), options: Pla
 			if (!target) continue;
 			const key = nameKey(folder, skill.name);
 			const taken = folder.wants.get(key);
-			const want: Want = { name: skill.name, source: skill.source, target };
+			const want: Want = { name: skill.name, source: skill.dir, target };
 			if (!taken) folder.wants.set(key, want);
-			else if (!samePath(taken.source, skill.source)) {
+			else if (!samePath(taken.source, skill.dir)) {
 				const reason =
 					taken.name === skill.name
-						? `both ${shown(taken.source)} and ${shown(skill.source)} are named "${skill.name}"`
-						: `${shown(taken.source)} and ${shown(skill.source)} differ only in letter case, which this folder does not tell apart`;
+						? `${shown(taken.source)} 与 ${shown(skill.dir)} 同名（都叫「${skill.name}」）`
+						: `${shown(taken.source)} 与 ${shown(skill.dir)} 只有大小写不同，而这个目录区分不了大小写`;
 				// Names that differ only in case: the skill already linked here keeps its link, so a clash
 				// that an earlier version left in place does not move the link to the other skill.
-				const holds = taken.name !== skill.name && linksTo(fs, path.join(folder.dir, skill.name), skill.source);
+				const holds = taken.name !== skill.name && linksTo(fs, path.join(folder.dir, skill.name), skill.dir);
 				const skipped = holds ? taken : want;
 				if (holds) folder.wants.set(key, want);
 				conflicts.push({ kind: "conflict", target: skipped.target, name: skipped.name, link: path.join(folder.dir, skipped.name), reason });
@@ -227,7 +272,7 @@ export function plan(cfg: SyncConfig, ctx: Context = nodeContext(), options: Pla
 		}
 	}
 
-	const owned = ownership(cfg, fs);
+	const owned = ownership(cfg, ctx, skills);
 	const removes: Op[] = [];
 	const creates: Op[] = [];
 	for (const folder of folders.values()) {
@@ -239,7 +284,7 @@ export function plan(cfg: SyncConfig, ctx: Context = nodeContext(), options: Pla
 				target: folder.active[0] ?? folder.ids[0],
 				name: "",
 				link: folder.dir,
-				reason: "this folder cannot be read, so nothing in it was changed",
+				reason: "无法读取该文件夹，因此未做任何修改",
 			});
 			continue;
 		}
@@ -268,12 +313,13 @@ export function plan(cfg: SyncConfig, ctx: Context = nodeContext(), options: Pla
 			const at = path.join(folder.dir, existing);
 			const dest = fs.kind(at) === "link" ? linkDest(fs, at) : null;
 			if (samePath(dest, source)) continue;
-			conflicts.push({ kind: "conflict", target, name, link: at, reason: conflictReason(fs, env, at, dest, source, cfg.vaultPath) });
+			conflicts.push({ kind: "conflict", target, name, link: at, reason: conflictReason(fs, env, at, dest, source) });
 		}
 	}
 
-	// A target that was removed or now points elsewhere leaves recorded links behind. Skip this while
-	// any target path cannot be resolved: its links would look abandoned when they are not.
+	// A target that was removed or now points elsewhere leaves recorded links behind. Other links of
+	// ours are cleaned up in the loop above. Skip this while any target path cannot be resolved: its
+	// links would look abandoned when they are not.
 	if (!unresolved.length) {
 		const seen = new Set<string>();
 		for (const link of Object.keys(cfg.managedLinks ?? {})) {
@@ -287,27 +333,25 @@ export function plan(cfg: SyncConfig, ctx: Context = nodeContext(), options: Pla
 	return [...removes, ...creates, ...conflicts];
 }
 
-function conflictReason(fs: FileSystem, env: Env, link: string, dest: string | null, source: string, vaultPath: string): string {
-	if (dest === null) return "a folder or file with this name already exists and is not managed by this plugin";
+function conflictReason(fs: FileSystem, env: Env, link: string, dest: string | null, source: string): string {
+	if (dest === null) return "这里已有一个同名的文件夹或文件，且不是本插件管理的";
 	const shown = tildify(dest, env.home);
 	const real = fs.realpath(link);
 	if (real && samePath(real, fs.realpath(source)))
-		return `already links to this skill through ${shown}, which this plugin does not manage; delete that link to let the plugin manage it`;
-	if (!fs.exists(link)) return `a broken link to ${shown} that this plugin did not create; delete it to let the plugin link this skill`;
-	if (inside(vaultPath, dest))
-		return `links to ${shown}, which is not a skill folder in the current settings and was not linked by this plugin; delete it to let the plugin link this skill`;
-	return `links to ${shown}, which this plugin does not manage`;
+		return `已通过 ${shown} 链接到这个 Skill，但这条链接不是本插件管理的；删除它后本插件才能接管`;
+	if (!fs.exists(link)) return `这是一条指向 ${shown} 的失效链接，且不是本插件创建的；删除它后本插件才能创建链接`;
+	return `已指向 ${shown}，但不是本插件管理的链接`;
 }
 
 /**
- * The links this vault manages, observed on disk, including existing installations and operations that
+ * The links this plugin manages, observed on disk, including existing installations and operations that
  * failed. Records for unavailable folders, and for folders that cannot be read, are kept so they can be
  * repaired or cleaned up later.
  */
 export function collectManagedLinks(cfg: SyncConfig, ctx: Context = nodeContext()): Record<string, string> {
 	const { fs } = ctx;
 	const managed = { ...cfg.managedLinks };
-	const owned = ownership(cfg, fs);
+	const owned = ownership(cfg, ctx, listSkills(cfg, ctx));
 	const { folders, unresolved } = targetFolders(cfg, ctx, () => false);
 	for (const folder of folders.values()) {
 		if (!fs.isDir(folder.dir)) continue;

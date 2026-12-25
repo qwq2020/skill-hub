@@ -4,67 +4,90 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { beforeEach, test } from "node:test";
 import { nodeFs } from "../src/fsys.ts";
+import { toPosix } from "../src/paths.ts";
 import { type SyncConfig, apply, collectManagedLinks, plan, planRemoval } from "../src/sync.ts";
-import { affectsConfiguredFolders, affectsSkillsFolder, followFolderRename } from "../src/rename.ts";
+import { affectsSources, followFolderRename } from "../src/rename.ts";
+import { fakeEnv } from "./fakefs.ts";
 
 let tmp: string;
 let cfg: SyncConfig;
-const vault = () => path.join(tmp, "vault");
+let srcA: string;
+let srcB: string;
 const agent = (name: string) => path.join(tmp, name);
-const skill = (rel: string, withSkillMd = true) => {
-	fs.mkdirSync(path.join(vault(), "skills", rel), { recursive: true });
-	if (withSkillMd) fs.writeFileSync(path.join(vault(), "skills", rel, "SKILL.md"), "");
+const skill = (root: string, name: string, withSkillMd = true) => {
+	fs.mkdirSync(path.join(root, name), { recursive: true });
+	if (withSkillMd) fs.writeFileSync(path.join(root, name, "SKILL.md"), "");
+};
+const singleSkill = (dir: string, withSkillMd = true) => {
+	fs.mkdirSync(dir, { recursive: true });
+	if (withSkillMd) fs.writeFileSync(path.join(dir, "SKILL.md"), "");
 };
 const links = (name: string) =>
 	Object.fromEntries(
 		fs
 			.readdirSync(agent(name))
 			.filter((n) => fs.lstatSync(path.join(agent(name), n)).isSymbolicLink())
-			.map((n) => [n, path.relative(vault(), fs.readlinkSync(path.join(agent(name), n))).split(path.sep).join("/")]),
+			.map((n) => [n, path.relative(tmp, fs.readlinkSync(path.join(agent(name), n))).split(path.sep).join("/")]),
 	);
 const sync = () => apply(plan(cfg));
 
 beforeEach(() => {
-	tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "skill-symlinks-")));
+	tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "skill-hub-")));
+	srcA = path.join(tmp, "projects/a/skills");
+	srcB = path.join(tmp, "projects/b/skills");
+	fs.mkdirSync(srcA, { recursive: true });
+	fs.mkdirSync(srcB, { recursive: true });
 	fs.mkdirSync(agent("claude"));
 	fs.mkdirSync(agent("codex"));
 	cfg = {
-		vaultPath: vault(),
-		skillsFolder: "skills",
 		requireSkillMd: true,
 		targets: [
 			{ id: "claude", label: "Claude", kind: "folder", path: agent("claude"), enabled: true },
 			{ id: "codex", label: "Codex", kind: "folder", path: agent("codex"), enabled: true },
 		],
-		groups: [
-			{ folder: "", routing: { mode: "all", except: [] } },
-			{ folder: "claude-only", routing: { mode: "all", except: ["codex"] } },
+		sources: [
+			{ path: srcA, routing: { mode: "all", except: [] } },
+			{ path: srcB, routing: { mode: "only", only: ["claude"] } },
 		],
+		skillRouting: {},
 	};
 });
 
-test("links top-level and group skills, routed per group", () => {
-	skill("a");
-	skill("claude-only/b");
-	skill("draft", false);
+test("links skills from several source folders, routed per source", () => {
+	skill(srcA, "a");
+	skill(srcB, "b");
+	skill(srcA, "draft", false);
 	sync();
-	assert.deepEqual(links("claude"), { a: "skills/a", b: "skills/claude-only/b" });
-	assert.deepEqual(links("codex"), { a: "skills/a" });
+	assert.deepEqual(links("claude"), { a: "projects/a/skills/a", b: "projects/b/skills/b" });
+	assert.deepEqual(links("codex"), { a: "projects/a/skills/a" });
 });
 
-test("follows renames, deletions and SKILL.md removal", () => {
-	skill("a");
-	skill("b");
+test("a source that is itself a skill folder is linked by its own name", () => {
+	const one = path.join(tmp, "projects/one/my-skill");
+	singleSkill(one);
+	cfg.sources = [{ path: one, routing: { mode: "all", except: [] } }];
 	sync();
-	fs.renameSync(path.join(vault(), "skills/a"), path.join(vault(), "skills/a2"));
-	fs.rmSync(path.join(vault(), "skills/b/SKILL.md"));
+	assert.deepEqual(links("claude"), { "my-skill": "projects/one/my-skill" });
+	assert.deepEqual(links("codex"), { "my-skill": "projects/one/my-skill" });
+	assert.deepEqual(plan(cfg), []);
+});
+
+test("follows renames, deletions and SKILL.md removal on the next sync", () => {
+	skill(srcA, "a");
+	skill(srcA, "b");
+	cfg.sources = [{ path: srcA, routing: { mode: "all", except: [] } }];
 	sync();
-	assert.deepEqual(links("claude"), { a2: "skills/a2" });
+	cfg.managedLinks = collectManagedLinks(cfg);
+	fs.renameSync(path.join(srcA, "a"), path.join(srcA, "a2"));
+	fs.rmSync(path.join(srcA, "b/SKILL.md"));
+	sync();
+	assert.deepEqual(links("claude"), { a2: "projects/a/skills/a2" });
 	assert.deepEqual(plan(cfg), []);
 });
 
 test("leaves foreign entries alone and reports them", () => {
-	skill("a");
+	skill(srcA, "a");
+	cfg.sources = [{ path: srcA, routing: { mode: "all", except: [] } }];
 	fs.mkdirSync(path.join(agent("claude"), "a"));
 	fs.symlinkSync(tmp, path.join(agent("codex"), "other"), "junction");
 	const ops = plan(cfg);
@@ -77,239 +100,185 @@ test("leaves foreign entries alone and reports them", () => {
 	assert.deepEqual(Object.keys(links("codex")).sort(), ["a", "other"]);
 });
 
-test("reports name clashes between groups", () => {
-	skill("a");
-	skill("claude-only/a");
+test("reports name clashes between sources", () => {
+	skill(srcA, "a");
+	skill(srcB, "a");
 	const conflicts = plan(cfg).filter((op) => op.kind === "conflict");
 	assert.equal(conflicts.length, 1);
+	assert.equal(conflicts[0].target, "claude");
 });
 
-test("cleans up disabled targets, changed skills folder and on removal", () => {
-	skill("a");
+test("cleans up disabled targets, changed source folders and on removal", () => {
+	skill(srcA, "a");
+	cfg.sources = [{ path: srcA, routing: { mode: "all", except: [] } }];
 	sync();
 	cfg.targets[1].enabled = false;
 	sync();
 	assert.deepEqual(links("codex"), {});
-	// The plugin records its links after every sync, so links into the old skills folder stay ours.
+	// The plugin records its links after every sync, so links into the old source folder stay ours.
 	cfg.managedLinks = collectManagedLinks(cfg);
-	skill("../other/x");
-	cfg.skillsFolder = "other";
+	const other = path.join(tmp, "projects/other/skills");
+	skill(other, "x");
+	cfg.sources = [{ path: other, routing: { mode: "all", except: [] } }];
 	sync();
-	assert.deepEqual(links("claude"), { x: "other/x" });
-	apply(planRemoval(cfg));
+	assert.deepEqual(links("claude"), { x: "projects/other/skills/x" });
+	assert.deepEqual(apply(planRemoval(cfg)).failed, []);
 	assert.deepEqual(links("claude"), {});
+	assert.ok(fs.existsSync(path.join(other, "x/SKILL.md")));
 });
 
 test("skips missing targets", () => {
-	skill("a");
+	skill(srcA, "a");
+	cfg.sources = [{ path: srcA, routing: { mode: "all", except: [] } }];
 	cfg.targets.push({ id: "missing", label: "Missing", kind: "folder", path: agent("missing"), enabled: true });
 	sync();
 	assert.equal(fs.existsSync(agent("missing")), false);
 });
 
-test("a group folder is not a skill even with SKILL.md", () => {
-	skill("claude-only");
-	skill("claude-only/b");
+test("repairs tracked links after its source folder is moved and the path updated", () => {
+	skill(srcA, "a");
+	cfg.sources = [{ path: srcA, routing: { mode: "all", except: [] } }];
 	sync();
-	assert.deepEqual(links("claude"), { b: "skills/claude-only/b" });
-});
-
-test("repairs tracked links after the vault is renamed and reopened", () => {
-	skill("a");
-	skill("claude-only/b");
-	sync();
-	// Existing links from 1.0.0 are recorded on the first 1.0.1 sync.
 	cfg.managedLinks = collectManagedLinks(cfg);
-	const movedVault = path.join(tmp, "renamed-vault");
-	fs.renameSync(vault(), movedVault);
-	cfg = { ...JSON.parse(JSON.stringify(cfg)) as SyncConfig, vaultPath: movedVault };
+	const moved = path.join(tmp, "projects/a/skills-moved");
+	fs.renameSync(srcA, moved);
+	cfg.sources[0].path = moved;
 	assert.deepEqual(sync().failed, []);
-	assert.equal(fs.realpathSync(path.join(agent("claude"), "a")), path.join(movedVault, "skills/a"));
-	assert.equal(fs.realpathSync(path.join(agent("claude"), "b")), path.join(movedVault, "skills/claude-only/b"));
-	assert.equal(fs.existsSync(path.join(agent("codex"), "b")), false);
+	assert.equal(fs.realpathSync(path.join(agent("claude"), "a")), path.join(moved, "a"));
 	assert.deepEqual(plan(cfg), []);
 });
 
-test("does not take over live links when a vault is copied", () => {
-	skill("a");
-	sync();
-	cfg.managedLinks = collectManagedLinks(cfg);
-	const copiedVault = path.join(tmp, "copied-vault");
-	fs.cpSync(vault(), copiedVault, { recursive: true });
-	cfg.vaultPath = copiedVault;
-	assert.ok(plan(cfg).every((op) => op.kind === "conflict"));
-	assert.equal(plan(cfg).length, 2);
-});
-
 test("preserves untracked broken links and links repointed by the user", () => {
-	skill("a");
+	skill(srcA, "a");
+	cfg.sources = [{ path: srcA, routing: { mode: "all", except: [] } }];
 	sync();
 	cfg.managedLinks = collectManagedLinks(cfg);
-	const movedVault = path.join(tmp, "renamed-vault");
-	fs.renameSync(vault(), movedVault);
-	cfg.vaultPath = movedVault;
+	const moved = path.join(tmp, "projects/a/skills-moved");
+	fs.renameSync(srcA, moved);
+	cfg.sources[0].path = moved;
 	fs.unlinkSync(path.join(agent("claude"), "a"));
 	const foreign = path.join(tmp, "foreign-missing", "skills/a");
 	fs.symlinkSync(foreign, path.join(agent("claude"), "a"), "junction");
 	const foreignDest = fs.readlinkSync(path.join(agent("claude"), "a"));
 	delete cfg.managedLinks[path.join(agent("codex"), "a")];
-	assert.equal(plan(cfg).length, 2);
-	assert.ok(plan(cfg).every((op) => op.kind === "conflict"));
+	const ops = plan(cfg);
+	assert.equal(ops.length, 2);
+	assert.ok(ops.every((op) => op.kind === "conflict"));
 	sync();
 	assert.equal(fs.readlinkSync(path.join(agent("claude"), "a")), foreignDest);
 });
 
-test("keeps links while the adapter still points to an unavailable vault", () => {
-	skill("a");
-	sync();
-	cfg.managedLinks = collectManagedLinks(cfg);
-	fs.renameSync(vault(), path.join(tmp, "renamed-vault"));
-	assert.deepEqual(plan(cfg), []);
-	assert.deepEqual(collectManagedLinks(cfg), cfg.managedLinks);
-});
-
 test("retains ownership for unavailable targets and clears removed links", () => {
-	skill("a");
+	skill(srcA, "a");
+	cfg.sources = [{ path: srcA, routing: { mode: "all", except: [] } }];
 	sync();
 	cfg.managedLinks = collectManagedLinks(cfg);
 	fs.renameSync(agent("claude"), agent("offline"));
 	assert.deepEqual(collectManagedLinks(cfg), cfg.managedLinks);
 	apply(planRemoval(cfg));
 	assert.deepEqual(collectManagedLinks(cfg), {
-		[path.join(agent("claude"), "a")]: path.join(vault(), "skills/a"),
+		[path.join(agent("claude"), "a")]: path.join(srcA, "a"),
 	});
 });
 
-test("follows skills root and ancestor renames, preserving group routing", () => {
-	skill("a");
-	skill("claude-only/b");
-	sync();
-	fs.mkdirSync(path.join(vault(), "old"));
-	fs.renameSync(path.join(vault(), "skills"), path.join(vault(), "old/skills"));
-	assert.equal(followFolderRename(cfg, "skills", "old/skills"), true);
-	sync();
-	fs.renameSync(path.join(vault(), "old"), path.join(vault(), "new"));
-	assert.equal(affectsSkillsFolder(cfg.skillsFolder, "old"), true);
-	assert.equal(followFolderRename(cfg, "old", "new"), true);
-	sync();
-	assert.equal(cfg.skillsFolder, "new/skills");
-	assert.deepEqual(links("claude"), { a: "new/skills/a", b: "new/skills/claude-only/b" });
-	assert.deepEqual(links("codex"), { a: "new/skills/a" });
+test("follows renames of source folders and their ancestors inside the vault, preserving routing", () => {
+	const vault = path.join(tmp, "vault");
+	const sourceDir = path.join(vault, "parent/skills");
+	skill(sourceDir, "a");
+	const settings = {
+		sources: [{ path: sourceDir, routing: { mode: "all" as const, except: [] } }],
+		skillRouting: { [toPosix(path.join(sourceDir, "a"))]: { mode: "only" as const, only: ["claude"] } },
+	};
+	const env = fakeEnv(path.join(tmp, "home"));
+	assert.equal(affectsSources(settings, env, path.join(sourceDir, "a/SKILL.md")), true);
+	assert.equal(affectsSources(settings, env, path.join(vault, "unrelated/file.md")), false);
+	assert.equal(followFolderRename(settings, vault, env, "parent", "renamed"), true);
+	const movedDir = path.join(vault, "renamed/skills");
+	assert.equal(settings.sources[0].path, movedDir);
+	assert.deepEqual(Object.keys(settings.skillRouting), [toPosix(path.join(movedDir, "a"))]);
+	// Renaming the skill folder itself updates its per-skill choice key.
+	assert.equal(followFolderRename(settings, vault, env, "renamed/skills/a", "renamed/skills/b"), true);
+	assert.equal(settings.sources[0].path, movedDir);
+	assert.deepEqual(Object.keys(settings.skillRouting), [toPosix(path.join(movedDir, "b"))]);
+	assert.equal(followFolderRename(settings, vault, env, "unrelated", "other"), false);
 });
 
-test("follows group and group ancestor renames without changing exclusions", () => {
-	skill("claude-only/b");
-	sync();
-	fs.renameSync(path.join(vault(), "skills/claude-only"), path.join(vault(), "skills/private"));
-	assert.equal(followFolderRename(cfg, "skills/claude-only", "skills/private"), true);
-	sync();
-	assert.deepEqual(cfg.groups[1], { folder: "private", routing: { mode: "all", except: ["codex"] } });
-	assert.deepEqual(links("claude"), { b: "skills/private/b" });
-	assert.deepEqual(links("codex"), {});
-	cfg.groups[1].folder = "parent/private";
-	assert.equal(followFolderRename(cfg, "skills/parent", "skills/renamed"), true);
-	assert.equal(cfg.groups[1].folder, "renamed/private");
-});
-
-test("handles vault-root skills and ignores paths with only a shared prefix", () => {
-	cfg.skillsFolder = "";
-	cfg.groups[1].folder = "old/skills";
-	assert.equal(followFolderRename(cfg, "old", "new"), true);
-	assert.equal(cfg.skillsFolder, "");
-	assert.equal(cfg.groups[0].folder, "");
-	assert.equal(cfg.groups[1].folder, "new/skills");
-	assert.equal(followFolderRename(cfg, "newer", "other"), false);
-	assert.equal(affectsSkillsFolder("skills", "skills-other"), false);
-	assert.equal(affectsSkillsFolder("skills-other", "skills"), false);
-});
-
-test("continues watching a group moved elsewhere in the vault", () => {
-	skill("claude-only/b");
-	sync();
-	fs.renameSync(path.join(vault(), "skills/claude-only"), path.join(vault(), "private"));
-	followFolderRename(cfg, "skills/claude-only", "private");
-	sync();
-	assert.deepEqual(links("claude"), { b: "private/b" });
-	assert.deepEqual(links("codex"), {});
-	assert.equal(affectsConfiguredFolders(cfg, "private/b/SKILL.md"), true);
-	assert.equal(affectsConfiguredFolders(cfg, "unrelated/file.md"), false);
+test("source paths under the home folder keep the ~ form after a rename", () => {
+	const fakeHome = path.join(tmp, "home");
+	const sourceDir = path.join(fakeHome, "skills");
+	fs.mkdirSync(sourceDir, { recursive: true });
+	const settings = { sources: [{ path: "~/skills", routing: { mode: "all" as const, except: [] } }] };
+	const env = fakeEnv(fakeHome);
+	assert.equal(followFolderRename(settings, fakeHome, env, "skills", "renamed"), true);
+	assert.equal(settings.sources[0].path, path.join("~", "renamed"));
 });
 
 test("directory links are idempotent and removal preserves the source", () => {
-	skill("a");
+	skill(srcA, "a");
+	cfg.sources = [{ path: srcA, routing: { mode: "all", except: [] } }];
 	assert.deepEqual(sync().failed, []);
 	const link = path.join(agent("claude"), "a");
 	assert.ok(fs.lstatSync(link).isSymbolicLink());
-	assert.equal(fs.realpathSync(link), fs.realpathSync(path.join(vault(), "skills/a")));
+	assert.equal(fs.realpathSync(link), fs.realpathSync(path.join(srcA, "a")));
 	assert.deepEqual(plan(cfg), []);
 	assert.deepEqual(apply(planRemoval(cfg)).failed, []);
 	assert.equal(fs.existsSync(link), false);
-	assert.ok(fs.existsSync(path.join(vault(), "skills/a/SKILL.md")));
+	assert.ok(fs.existsSync(path.join(srcA, "a/SKILL.md")));
 });
 
-test("Windows junctions accept equivalent vault path spellings", { skip: process.platform !== "win32" }, () => {
-	skill("a");
+test("Windows junctions accept equivalent source path spellings", { skip: process.platform !== "win32" }, () => {
+	skill(srcA, "a");
+	cfg.sources = [{ path: srcA, routing: { mode: "all", except: [] } }];
 	assert.deepEqual(sync().failed, []);
-	for (const vaultPath of [vault().toUpperCase(), vault().replaceAll("\\", "/"), path.toNamespacedPath(vault()), vault() + path.sep]) {
-		const variant = { ...cfg, vaultPath };
-		assert.deepEqual(plan(variant), [], vaultPath);
-		assert.equal(planRemoval(variant).length, 2, vaultPath);
-		assert.equal(Object.keys(collectManagedLinks(variant)).length, 2, vaultPath);
+	for (const sourcePath of [srcA.toUpperCase(), srcA.replaceAll("\\", "/"), path.toNamespacedPath(srcA), srcA + path.sep]) {
+		const variant = { ...cfg, sources: [{ path: sourcePath, routing: { mode: "all" as const, except: [] } }] };
+		assert.deepEqual(plan(variant), [], sourcePath);
+		assert.equal(planRemoval(variant).length, 2, sourcePath);
+		assert.equal(Object.keys(collectManagedLinks(variant)).length, 2, sourcePath);
 	}
 });
 
-test("Windows retains recorded junctions across target path spelling changes and a vault move", { skip: process.platform !== "win32" }, () => {
-	skill("a");
+test("a link into an unrelated project is not claimed even with the same prefix", () => {
+	skill(srcA, "a");
+	cfg.sources = [{ path: srcA, routing: { mode: "all", except: [] } }];
+	const sibling = `${srcA}-other`;
+	singleSkill(path.join(sibling, "a"));
 	sync();
-	cfg.managedLinks = collectManagedLinks(cfg);
-	const moved = path.join(tmp, "moved-vault");
-	fs.renameSync(vault(), moved);
-	cfg.vaultPath = moved;
-	cfg.targets = cfg.targets.map((target) => ({ ...target, path: path.toNamespacedPath(target.path.toUpperCase()) }));
-	assert.deepEqual(sync().failed, []);
-	assert.equal(fs.realpathSync(path.join(agent("claude"), "a")), fs.realpathSync(path.join(moved, "skills/a")));
-	assert.deepEqual(plan(cfg), []);
-	cfg.managedLinks = collectManagedLinks(cfg);
-	assert.equal(Object.keys(cfg.managedLinks).length, 2);
-	assert.deepEqual(apply(planRemoval(cfg)).failed, []);
-	assert.deepEqual(collectManagedLinks(cfg), {});
-});
-
-test("does not claim a sibling vault with the same path prefix", () => {
-	skill("a");
-	const sibling = vault() + "-other";
-	fs.mkdirSync(path.join(sibling, "skills/a"), { recursive: true });
-	fs.symlinkSync(path.join(sibling, "skills/a"), path.join(agent("claude"), "a"), "junction");
-	const ops = plan(cfg);
-	assert.equal(ops.filter((op) => op.kind === "conflict").length, 1);
-	assert.equal(ops.filter((op) => op.kind === "remove").length, 0);
-	assert.deepEqual(collectManagedLinks(cfg), {});
-	assert.deepEqual(planRemoval(cfg), []);
+	fs.rmSync(path.join(agent("claude"), "a"), { recursive: true, force: true });
+	fs.symlinkSync(path.join(sibling, "a"), path.join(agent("claude"), "a"), "junction");
+	// The plugin's own link now points at the sibling project, which no configured source covers.
+	assert.equal(plan(cfg).some((op) => op.kind === "remove"), false);
 });
 
 test("names that differ only in case never fail to link, whatever the volume", () => {
-	skill("Lint");
-	skill("claude-only/lint");
+	skill(srcA, "Lint");
+	skill(srcB, "lint");
+	cfg.sources = [
+		{ path: srcA, routing: { mode: "all", except: [] } },
+		{ path: srcB, routing: { mode: "all", except: [] } },
+	];
 	const ignoresCase = nodeFs.ignoresCase(agent("claude"));
 	assert.equal(nodeFs.ignoresCase(tmp), ignoresCase);
 	const ops = plan(cfg);
-	assert.equal(ops.filter((op) => op.kind === "conflict").length, ignoresCase ? 1 : 0);
+	assert.equal(ops.filter((op) => op.kind === "conflict").length, ignoresCase ? 2 : 0);
 	assert.deepEqual(apply(ops).failed, []);
 	assert.deepEqual(Object.keys(links("claude")).sort(), ignoresCase ? ["Lint"] : ["Lint", "lint"]);
 	assert.deepEqual(plan(cfg).filter((op) => op.kind !== "conflict"), []);
 });
 
 test("a case-only rename of a skill is relinked in one sync", () => {
-	skill("Review");
+	skill(srcA, "Review");
+	cfg.sources = [{ path: srcA, routing: { mode: "all", except: [] } }];
 	sync();
-	fs.renameSync(path.join(vault(), "skills/Review"), path.join(vault(), "skills/review"));
+	fs.renameSync(path.join(srcA, "Review"), path.join(srcA, "review"));
 	assert.deepEqual(sync().failed, []);
-	assert.deepEqual(links("claude"), { review: "skills/review" });
+	assert.deepEqual(links("claude"), { review: "projects/a/skills/review" });
 	assert.deepEqual(plan(cfg), []);
 });
 
 test("two targets that reach one folder through a symlink share its links", () => {
-	skill("a");
+	skill(srcA, "a");
+	cfg.sources = [{ path: srcA, routing: { mode: "all", except: [] } }];
 	fs.symlinkSync(agent("claude"), agent("claude-alias"), "junction");
 	cfg.targets.push({ id: "alias", label: "Alias", kind: "folder", path: agent("claude-alias"), enabled: true });
 	assert.deepEqual(sync().failed, []);

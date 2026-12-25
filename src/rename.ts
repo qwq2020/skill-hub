@@ -1,49 +1,63 @@
 import * as path from "path";
-import type { Group, Routing } from "./model.ts";
+import type { Env } from "./fsys.ts";
+import type { Routing, Source } from "./model.ts";
+import { inside, literalPath, resolvePath, samePath, tildify, toPosix } from "./paths.ts";
 
 interface FolderSettings {
-	skillsFolder: string;
-	groups: Group[];
+	sources?: Source[];
 	skillRouting?: Record<string, Routing>;
 }
 
-const movedPath = (value: string, oldPath: string, newPath: string): string =>
-	value === oldPath || value.startsWith(oldPath + "/") ? newPath + value.slice(oldPath.length) : value;
+const folded = (value: string): string => (process.platform === "win32" ? value.toLowerCase() : value);
 
-// Obsidian emits one rename for a folder, including when it contains the skills root.
-export function followFolderRename(settings: FolderSettings, oldPath: string, newPath: string): boolean {
-	const oldRoot = settings.skillsFolder;
-	const newRoot = movedPath(oldRoot, oldPath, newPath);
-	let changed = newRoot !== oldRoot;
-	for (const group of settings.groups) {
-		const oldGroup = path.posix.join(oldRoot, group.folder);
-		const newGroup = movedPath(oldGroup, oldPath, newPath);
-		const relative = path.posix.relative(newRoot || ".", newGroup);
-		if (relative !== group.folder) {
-			group.folder = relative;
-			changed = true;
+/**
+ * Follows a rename of a folder inside the vault (Obsidian reports vault-relative paths). A source folder
+ * that is the renamed folder or lies inside it gets its path updated; per-skill routing keys, which are
+ * absolute paths with "/" separators, follow renames of the skill and its parents too.
+ */
+export function followFolderRename(settings: FolderSettings, vaultPath: string, env: Env, oldPath: string, newPath: string): boolean {
+	const oldAbs = path.resolve(vaultPath, oldPath);
+	const newAbs = path.resolve(vaultPath, newPath);
+	let changed = false;
+
+	for (const source of settings.sources ?? []) {
+		const resolved = resolvePath(source.path, env);
+		if (resolved.error !== undefined) continue;
+		if (samePath(resolved.path, oldAbs) || inside(oldAbs, resolved.path)) {
+			const next = path.join(newAbs, path.relative(oldAbs, resolved.path));
+			const written = literalPath(tildify(next, env.home));
+			if (written !== source.path) {
+				source.path = written;
+				changed = true;
+			}
 		}
 	}
-	// Per-skill routing is keyed by the skill's vault path, so it follows the skill and its parents.
+
 	if (settings.skillRouting) {
+		const oldKey = toPosix(oldAbs);
+		const newKey = toPosix(newAbs);
+		const oldFold = folded(oldKey);
 		const moved: Record<string, Routing> = {};
 		for (const [key, routing] of Object.entries(settings.skillRouting)) {
-			const next = movedPath(key, oldPath, newPath);
+			const keyFold = folded(key);
+			let next = key;
+			if (keyFold === oldFold) next = newKey;
+			else if (keyFold.startsWith(oldFold + "/")) next = newKey + key.slice(oldKey.length);
 			if (next !== key) changed = true;
 			moved[next] = routing;
 		}
 		settings.skillRouting = moved;
 	}
-	settings.skillsFolder = newRoot;
 	return changed;
 }
 
-export function affectsSkillsFolder(folder: string, changedPath: string): boolean {
-	return !folder || changedPath === folder || changedPath.startsWith(folder + "/") || folder.startsWith(changedPath + "/");
-}
-
-export function affectsConfiguredFolders(settings: FolderSettings, changedPath: string): boolean {
-	return affectsSkillsFolder(settings.skillsFolder, changedPath) || settings.groups.some((group) =>
-		affectsSkillsFolder(path.posix.join(settings.skillsFolder, group.folder), changedPath),
-	);
+/** Whether a changed path (absolute) is a source folder, inside one, or contains one. */
+export function affectsSources(settings: FolderSettings, env: Env, changedPath: string): boolean {
+	for (const source of settings.sources ?? []) {
+		const resolved = resolvePath(source.path, env);
+		if (resolved.error !== undefined) continue;
+		const dir = resolved.path;
+		if (samePath(dir, changedPath) || inside(dir, changedPath) || inside(changedPath, dir)) return true;
+	}
+	return false;
 }

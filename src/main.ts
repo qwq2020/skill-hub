@@ -1,39 +1,42 @@
+import * as path from "path";
 import { FileSystemAdapter, Notice, Plugin, TAbstractFile, TFolder, debounce } from "obsidian";
 import { type Settings, defaultSettings, loadSettings, toData } from "./data.ts";
 import { type Target, resolveTarget } from "./model.ts";
 import { PreviewModal } from "./preview.ts";
-import { affectsConfiguredFolders, followFolderRename } from "./rename.ts";
+import { affectsSources, followFolderRename } from "./rename.ts";
 import { countSummary, noticeLines, previewSections } from "./report.ts";
-import { SkillSymlinksSettingTab } from "./settings.ts";
+import { SkillHubSettingTab } from "./settings.ts";
 import { type Context, type Op, type SyncConfig, apply, collectManagedLinks, nodeContext, plan, planRemoval } from "./sync.ts";
 
-export default class SkillSymlinksPlugin extends Plugin {
+export default class SkillHubPlugin extends Plugin {
 	settings: Settings = defaultSettings();
 	ctx: Context = nodeContext();
 	private reportedConflicts = new Set<string>();
 	requestSync = debounce(() => this.sync(), 500, true);
 
 	async onload() {
-		// Settings from 1.0.x are converted in memory and written in the current format only with the
-		// first change or sync record, so a device still on 1.0.x is not handed data it cannot read.
+		// Broken entries are repaired in memory; the current format is written with the first change or sync record.
 		this.settings = loadSettings(await this.loadData()).settings;
 
-		this.addSettingTab(new SkillSymlinksSettingTab(this.app, this));
-		this.addCommand({ id: "sync-now", name: "Sync now", callback: () => this.sync(true) });
-		this.addCommand({ id: "preview", name: "Preview changes", callback: () => this.preview() });
+		this.addSettingTab(new SkillHubSettingTab(this.app, this));
+		this.addCommand({ id: "sync-now", name: "立即同步", callback: () => this.sync(true) });
+		this.addCommand({ id: "preview", name: "预览变更", callback: () => this.preview() });
 		this.addCommand({
 			id: "remove-links",
-			name: "Remove all links created by this plugin",
+			name: "移除本插件创建的所有链接",
 			callback: () => this.removeLinks(),
 		});
 
 		const onChange = (file: TAbstractFile, oldPath?: string) => {
-			if (oldPath && file instanceof TFolder && followFolderRename(this.settings, oldPath, file.path)) {
+			const vaultPath = this.vaultPath();
+			if (!vaultPath) return;
+			if (oldPath && file instanceof TFolder && followFolderRename(this.settings, vaultPath, this.ctx.env, oldPath, file.path)) {
 				void this.saveSettings();
 				this.requestSync();
 				return;
 			}
-			if (this.inSkillsFolder(file.path) || (oldPath && this.inSkillsFolder(oldPath))) this.requestSync();
+			const changed = [file.path, ...(oldPath ? [oldPath] : [])].map((p) => path.resolve(vaultPath, p));
+			if (changed.some((p) => affectsSources(this.settings, this.ctx.env, p))) this.requestSync();
 		};
 		this.app.workspace.onLayoutReady(() => {
 			this.sync();
@@ -47,10 +50,15 @@ export default class SkillSymlinksPlugin extends Plugin {
 		await this.saveData(toData(this.settings));
 	}
 
-	config(): SyncConfig | null {
+	vaultPath(): string | null {
 		const adapter = this.app.vault.adapter;
-		if (!(adapter instanceof FileSystemAdapter)) return null;
-		return { ...this.settings, vaultPath: adapter.getBasePath(), configDir: this.app.vault.configDir };
+		return adapter instanceof FileSystemAdapter ? adapter.getBasePath() : null;
+	}
+
+	config(): SyncConfig | null {
+		if (!this.vaultPath()) return null;
+		const { requireSkillMd, sources, targets, skillRouting, managedLinks } = this.settings;
+		return { requireSkillMd, sources, targets, skillRouting, managedLinks };
 	}
 
 	plan(): Op[] {
@@ -65,10 +73,10 @@ export default class SkillSymlinksPlugin extends Plugin {
 		const ops = plan(cfg, this.ctx);
 		const enabling = !this.settings.enabled;
 		new PreviewModal(this.app, {
-			title: enabling ? "Turn on sync" : "Preview changes",
+			title: enabling ? "开启同步" : "预览变更",
 			summary: countSummary(ops),
-			sections: previewSections(ops, this.settings.targets, cfg.vaultPath, this.ctx.env.home),
-			confirmText: enabling ? "Turn on" : ops.some((op) => op.kind !== "conflict") ? "Apply" : undefined,
+			sections: previewSections(ops, this.settings.targets, this.ctx.env.home),
+			confirmText: enabling ? "开启同步" : ops.some((op) => op.kind !== "conflict") ? "应用变更" : undefined,
 			onConfirm: async () => {
 				if (enabling) {
 					this.settings.enabled = true;
@@ -82,7 +90,7 @@ export default class SkillSymlinksPlugin extends Plugin {
 
 	sync(verbose = false) {
 		if (!this.settings.enabled) {
-			if (verbose) new Notice("Sync is off. Turn it on in the plugin settings.");
+			if (verbose) new Notice("Skill Hub\n同步已关闭，请在插件设置中开启。");
 			return;
 		}
 		this.run(this.plan(), verbose);
@@ -101,7 +109,7 @@ export default class SkillSymlinksPlugin extends Plugin {
 			this.ctx.fs.mkdir(resolved.path);
 			return true;
 		} catch (e) {
-			new Notice(`Skill Symlinks\nCould not create ${resolved.path}: ${e instanceof Error ? e.message : String(e)}`);
+			new Notice(`Skill Hub\n无法创建 ${resolved.path}：${e instanceof Error ? e.message : String(e)}`);
 			return false;
 		}
 	}
@@ -130,10 +138,6 @@ export default class SkillSymlinksPlugin extends Plugin {
 		const lines = noticeLines(done, fresh, failed, this.settings.targets, this.ctx.env.home);
 		// Problems stay on screen longer than a plain summary.
 		if (lines.length || verbose)
-			new Notice(`Skill Symlinks\n${lines.join("\n") || "Everything is in sync."}`, fresh.length || failed.length ? 15000 : undefined);
-	}
-
-	private inSkillsFolder(path: string): boolean {
-		return affectsConfiguredFolders(this.settings, path);
+			new Notice(`Skill Hub\n${lines.join("\n") || "所有链接都已是最新状态。"}`, fresh.length || failed.length ? 15000 : undefined);
 	}
 }

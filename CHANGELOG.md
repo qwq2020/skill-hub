@@ -4,7 +4,22 @@
 
 ### Added
 
+- 多来源技能目录：可以添加任意多条本机任意位置的技能目录，随时增删。目录自身含 `SKILL.md` 时识别为单个 Skill，否则其每个直接子文件夹各算一个 Skill；来源路径的识别状态（单个 Skill / 技能集合 / 找不到目录 / 无法读取 / 待填写）以徽章实时显示在卡片上。
+- 每个来源目录自带分发路由（所有 Agent 目录（含以后新增的） / 仅选中的 Agent 目录 + 目标复选框），去掉 Groups；单个 Skill 仍可「单独设置」覆盖所在目录的路由。
+- Agent 目录继续支持 Claude 配置目录与技能目录两种类型，可在设置中自由添加、编辑、开关和移除；同名/同路径冲突沿用原有提示。
 - Suggested folders include Antigravity's `~/.gemini/config/skills` when it exists: Antigravity reads neither `~/.agents/skills` nor Claude Code's folders. Added from the suggestion, it is named **Antigravity**.
+
+### Changed
+
+- 项目标识整体切换为当前仓库：插件 id `skill-hub`、显示名 `Skill Hub`、npm 包名 `skill-hub`，作者 `SN`，仓库地址 `https://github.com/qwq2020/skill-hub`；插件内部类名、CSS 类名前缀（`skill-hub-*`）、通知与设计稿标题一并更新。安装目录与设置数据位置改为 `.obsidian/plugins/skill-hub/`。
+- 设置界面以及预览、通知、冲突原因、命令名和默认 Agent 目录名称全部改为中文。
+- 插件不再依赖 Obsidian 库内的固定 `skills/` 目录；来源目录可位于库内或库外。库内来源的改名/移动通过库事件跟随更新路径与单独设置；库外来源不做定时轮询，在启动、关闭设置窗口或手动同步时处理。
+- 链接所有权收窄为：已记录的链接、指向当前已列出 Skill 的链接，以及指向来源根或其直接子位置且已失效的断链；其余外部链接、真实文件/文件夹均保留并报告原因。
+- 设置格式升级为 version 3（`sources` 替代 `skillsFolder` + `groups`）。不迁移 1.x 旧设置：旧版 `skillsFolder` 与 `groups` 配置不再读取，需重新添加技能目录。
+
+### Removed
+
+- 移除库内固定 `skills/` 目录设置、Groups，以及 1.0/2.0 设置迁移与兼容代码。
 
 ## 1.1.0
 

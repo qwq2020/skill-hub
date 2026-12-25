@@ -1,32 +1,31 @@
-// Planner edge cases: folders reached through symlinks, which links are ours, removing one target,
-// and folders whose listing comes back short.
+// Planner edge cases: folders reached through symlinks, ownership boundaries, removing one target,
+// case-insensitive volumes, held per-skill choices and unreadable folders.
 import assert from "node:assert/strict";
 import * as path from "node:path";
 import { test } from "node:test";
 import { type Target, type TargetKind } from "../src/model.ts";
+import { toPosix } from "../src/paths.ts";
 import { type Context, type SyncConfig, apply, collectManagedLinks, plan, planRemoval } from "../src/sync.ts";
 import { FakeFs, fakeEnv } from "./fakefs.ts";
 
 const root = path.resolve("/fake");
 const home = path.join(root, "home");
-const vault = path.join(root, "vault");
 const at = (...parts: string[]) => path.join(home, ...parts);
+const srcA = path.join(root, "projects/a/skills");
+const srcB = path.join(root, "projects/b/skills");
 const target = (id: string, kind: TargetKind, p: string, enabled = true): Target => ({ id, label: id, kind, path: p, enabled });
 const rel = (ops: { kind: string; link: string }[]) => ops.map((op) => `${op.kind} ${path.relative(home, op.link).split(path.sep).join("/")}`);
 
-function setup(fs: FakeFs, vaultPath = vault) {
+function setup(fs: FakeFs) {
 	const ctx: Context = { fs, env: fakeEnv(home) };
 	const cfg: SyncConfig = {
-		vaultPath,
-		skillsFolder: "skills",
 		requireSkillMd: true,
 		targets: [target("agents", "folder", "~/.agents/skills"), target("claude", "claude", "~/.claude")],
-		groups: [
-			{ folder: "", routing: { mode: "all", except: [] } },
-			{ folder: "personal", routing: { mode: "only", only: ["claude"] } },
+		sources: [
+			{ path: srcA, routing: { mode: "all", except: [] } },
+			{ path: srcB, routing: { mode: "only", only: ["claude"] } },
 		],
 		skillRouting: {},
-		configDir: ".obsidian",
 	};
 	return { ctx, cfg };
 }
@@ -34,8 +33,9 @@ function setup(fs: FakeFs, vaultPath = vault) {
 // Common setup: ~/.claude/skills is a symlink to ~/.agents/skills, so both default targets are one folder.
 function aliased() {
 	const fs = new FakeFs();
+	fs.dir(srcA).dir(srcB);
+	fs.file(path.join(srcA, "review/SKILL.md")).file(path.join(srcB, "journal/SKILL.md"));
 	fs.dir(at(".agents/skills")).file(at(".claude/settings.json")).link(at(".claude/skills"), at(".agents/skills"));
-	fs.file(path.join(vault, "skills/review/SKILL.md")).file(path.join(vault, "skills/personal/journal/SKILL.md"));
 	return { fs, ...setup(fs) };
 }
 
@@ -54,35 +54,43 @@ test("switching off one of two aliased targets does not delete the other's links
 	assert.deepEqual(rel(plan(cfg, ctx)).filter((op) => op.endsWith("/review")), []);
 });
 
-test("a vault does not claim links into a vault nested inside it", () => {
+test("a link into a project folder outside the configured sources is never claimed", () => {
 	const fs = new FakeFs();
-	const nested = path.join(vault, "work");
-	fs.dir(at(".agents/skills")).file(at(".claude/settings.json")).dir(at(".claude/skills"));
-	fs.file(path.join(vault, "skills/review/SKILL.md")).file(path.join(nested, "skills/x/SKILL.md"));
-	fs.link(at(".claude/skills/x"), path.join(nested, "skills/x")); // made by the nested vault's own plugin
+	fs.dir(srcA).file(path.join(srcA, "review/SKILL.md")).dir(at(".agents/skills")).file(at(".claude/settings.json")).dir(at(".claude/skills"));
+	const other = path.join(root, "other-project/skills/x");
+	fs.file(path.join(other, "SKILL.md"));
+	fs.link(at(".claude/skills/x"), other);
 	const { ctx, cfg } = setup(fs);
-	assert.deepEqual(rel(plan(cfg, ctx)).filter((op) => op.startsWith("remove")), []);
+	cfg.sources = [{ path: srcA, routing: { mode: "all", except: [] } }];
+	cfg.targets = [target("agents", "folder", "~/.agents/skills")];
+	const ops = plan(cfg, ctx);
+	assert.deepEqual(rel(ops), ["create .agents/skills/review"]);
+	assert.deepEqual(apply(ops, fs).failed, []);
+	assert.deepEqual(collectManagedLinks(cfg, ctx), { [at(".agents/skills/review")]: path.join(srcA, "review") });
 });
 
-test("a hand-made link into the vault that is not a skill is left alone", () => {
+test("a hand-made link to a non-skill folder inside a source is left alone", () => {
 	const fs = new FakeFs();
+	fs.dir(srcA).file(path.join(srcA, "review/SKILL.md")).dir(path.join(srcA, "Notes/project"));
 	fs.dir(at(".agents/skills")).file(at(".claude/settings.json")).dir(at(".claude/skills"));
-	fs.file(path.join(vault, "skills/review/SKILL.md")).dir(path.join(vault, "Notes/project"));
-	fs.link(at(".claude/skills/project-notes"), path.join(vault, "Notes/project"));
+	fs.link(at(".claude/skills/project-notes"), path.join(srcA, "Notes/project"));
 	const { ctx, cfg } = setup(fs);
+	cfg.sources = [{ path: srcA, routing: { mode: "all", except: [] } }];
 	apply(plan(cfg, ctx), fs);
 	assert.equal(fs.kind(at(".claude/skills/project-notes")), "link");
+	assert.equal(Object.keys(collectManagedLinks(cfg, ctx)).some((l) => l.includes("project-notes")), false);
 });
 
 test("removing one target plans only removals in that target", () => {
 	const fs = new FakeFs();
+	fs.dir(srcA).file(path.join(srcA, "review/SKILL.md"));
 	fs.dir(at(".agents/skills")).file(at(".claude/settings.json")).dir(at(".claude/skills"));
 	fs.file(at(".claude-work/.claude.json")).dir(at(".claude-work/skills"));
-	fs.file(path.join(vault, "skills/review/SKILL.md"));
 	const { ctx, cfg } = setup(fs);
+	cfg.sources = [{ path: srcA, routing: { mode: "all", except: [] } }];
 	cfg.targets.push(target("work", "claude", "~/.claude-work"));
 	apply(plan(cfg, ctx), fs);
-	fs.file(path.join(vault, "skills/lint/SKILL.md")); // not synced yet
+	fs.file(path.join(srcA, "lint/SKILL.md")); // not synced yet
 	assert.deepEqual(rel(planRemoval(cfg, ctx, ["work"])), ["remove .claude-work/skills/review"]);
 });
 
@@ -96,9 +104,10 @@ class PartlyUnreadableFs extends FakeFs {
 
 test("a target folder that cannot be listed keeps its recorded links", () => {
 	const fs = new PartlyUnreadableFs();
+	fs.dir(srcA).file(path.join(srcA, "review/SKILL.md"));
 	fs.dir(at(".agents/skills")).file(at(".claude/settings.json")).dir(at(".claude/skills"));
-	fs.file(path.join(vault, "skills/review/SKILL.md"));
 	const { ctx, cfg } = setup(fs);
+	cfg.sources = [{ path: srcA, routing: { mode: "all", except: [] } }];
 	apply(plan(cfg, ctx), fs);
 	cfg.managedLinks = collectManagedLinks(cfg, ctx);
 	const before = Object.keys(cfg.managedLinks).filter((l) => l.includes(".claude"));
@@ -116,28 +125,6 @@ test("removing one of two aliased targets removes only what the other does not w
 	assert.deepEqual(rel(planRemoval(cfg, ctx)).sort(), ["remove .agents/skills/journal", "remove .agents/skills/review"]);
 });
 
-test("a vault inside the skills folder keeps its own links", () => {
-	const fs = new FakeFs();
-	fs.dir(at(".agents/skills")).file(at(".claude/settings.json")).dir(at(".claude/skills"));
-	fs.dir(path.join(vault, "skills/team/.obsidian")).file(path.join(vault, "skills/team/x/SKILL.md"));
-	fs.link(at(".claude/skills/x"), path.join(vault, "skills/team/x"));
-	const { ctx, cfg } = setup(fs);
-	assert.deepEqual(rel(plan(cfg, ctx)), []);
-	assert.deepEqual(collectManagedLinks(cfg, ctx), {});
-});
-
-test("a hand-made link that an earlier version recorded is still left alone", () => {
-	const fs = new FakeFs();
-	fs.dir(at(".agents/skills")).file(at(".claude/settings.json")).dir(at(".claude/skills"));
-	fs.dir(path.join(vault, "Notes/project"));
-	fs.link(at(".claude/skills/project-notes"), path.join(vault, "Notes/project"));
-	const { ctx, cfg } = setup(fs);
-	// 1.0.1 and 1.0.2 recorded every link into the vault.
-	cfg.managedLinks = { [at(".claude/skills/project-notes")]: path.join(vault, "Notes/project") };
-	assert.deepEqual(rel(plan(cfg, ctx)), []);
-	assert.deepEqual(collectManagedLinks(cfg, ctx), {});
-});
-
 class UnreadableFs extends FakeFs {
 	unreadable = new Set<string>();
 	list(dir: string): string[] | null {
@@ -147,34 +134,37 @@ class UnreadableFs extends FakeFs {
 
 test("a target folder that cannot be read is reported and left unchanged", () => {
 	const fs = new UnreadableFs();
+	fs.dir(srcA).dir(srcB);
+	fs.file(path.join(srcA, "review/SKILL.md"));
 	fs.dir(at(".agents/skills")).file(at(".claude/settings.json")).dir(at(".claude/skills"));
-	fs.file(path.join(vault, "skills/review/SKILL.md"));
 	const { ctx, cfg } = setup(fs);
+	cfg.sources = [{ path: srcA, routing: { mode: "all", except: [] } }];
 	apply(plan(cfg, ctx), fs);
 	cfg.managedLinks = collectManagedLinks(cfg, ctx);
 	fs.unreadable.add(at(".claude/skills"));
-	cfg.groups[0].routing = { mode: "only", only: ["agents"] };
+	cfg.sources[0].routing = { mode: "only", only: ["agents"] };
 	const ops = plan(cfg, ctx);
 	assert.deepEqual(
 		ops.map((op) => [op.kind, op.link, op.kind === "conflict" ? op.reason : ""]),
-		[["conflict", at(".claude/skills"), "this folder cannot be read, so nothing in it was changed"]],
+		[["conflict", at(".claude/skills"), "无法读取该文件夹，因此未做任何修改"]],
 	);
 	assert.deepEqual(collectManagedLinks(cfg, ctx), cfg.managedLinks);
 });
 
 function caseInsensitive() {
 	const fs = new FakeFs({ ignoreCase: true });
+	fs.dir(srcA).dir(srcB);
 	fs.dir(at(".agents/skills")).file(at(".claude/settings.json")).dir(at(".claude/skills"));
 	return { fs, ...setup(fs) };
 }
 
 test("skills whose names differ only in case are a clash where the folder ignores case", () => {
 	const { fs, ctx, cfg } = caseInsensitive();
-	fs.file(path.join(vault, "skills/Lint/SKILL.md")).file(path.join(vault, "skills/personal/lint/SKILL.md"));
+	fs.file(path.join(srcA, "Lint/SKILL.md")).file(path.join(srcB, "lint/SKILL.md"));
 	const ops = plan(cfg, ctx);
 	const clash = ops.filter((op) => op.kind === "conflict");
 	assert.deepEqual(clash.map((op) => op.target), ["claude"]);
-	assert.match(clash[0].kind === "conflict" ? clash[0].reason : "", /differ only in letter case/);
+	assert.match(clash[0].kind === "conflict" ? clash[0].reason : "", /只有大小写不同/);
 	assert.deepEqual(apply(ops, fs).failed, []);
 	assert.deepEqual(Object.keys(fs.links(at(".claude/skills"))), ["Lint"]);
 	assert.deepEqual(plan(cfg, ctx).filter((op) => op.kind !== "conflict"), []);
@@ -182,15 +172,16 @@ test("skills whose names differ only in case are a clash where the folder ignore
 
 test("a rename that changes only letter case replaces the link in one sync", () => {
 	const { fs, ctx, cfg } = caseInsensitive();
-	fs.file(path.join(vault, "skills/Review/SKILL.md"));
+	fs.file(path.join(srcA, "Review/SKILL.md"));
+	cfg.sources = [{ path: srcA, routing: { mode: "all", except: [] } }];
 	apply(plan(cfg, ctx), fs);
-	fs.drop(path.join(vault, "skills/Review")).file(path.join(vault, "skills/review/SKILL.md"));
-	assert.deepEqual(rel(plan(cfg, ctx)), [
-		"remove .agents/skills/Review",
-		"remove .claude/skills/Review",
+	fs.drop(path.join(srcA, "Review")).file(path.join(srcA, "review/SKILL.md"));
+	assert.deepEqual(rel(plan(cfg, ctx)).sort(), [
 		"create .agents/skills/review",
 		"create .claude/skills/review",
-	]);
+		"remove .agents/skills/Review",
+		"remove .claude/skills/Review",
+	].sort());
 	assert.deepEqual(apply(plan(cfg, ctx), fs).failed, []);
 	assert.deepEqual(Object.keys(fs.links(at(".claude/skills"))), ["review"]);
 	assert.deepEqual(plan(cfg, ctx), []);
@@ -198,101 +189,35 @@ test("a rename that changes only letter case replaces the link in one sync", () 
 
 test("while a per-skill choice has no skill, new skills next to it are linked nowhere", () => {
 	const fs = new FakeFs();
+	fs.dir(srcA);
+	fs.file(path.join(srcA, "review/SKILL.md")).file(path.join(srcA, "journal/SKILL.md"));
 	fs.dir(at(".agents/skills")).file(at(".claude/settings.json")).dir(at(".claude/skills"));
-	fs.file(path.join(vault, "skills/review/SKILL.md")).file(path.join(vault, "skills/journal/SKILL.md"));
 	const { ctx, cfg } = setup(fs);
-	cfg.skillRouting = { "skills/journal": { mode: "only", only: ["claude"] } };
+	cfg.sources = [{ path: srcA, routing: { mode: "all", except: [] } }];
+	const journalKey = toPosix(path.join(srcA, "journal"));
+	cfg.skillRouting = { [journalKey]: { mode: "only", only: ["claude"] } };
 	apply(plan(cfg, ctx), fs);
 	cfg.managedLinks = collectManagedLinks(cfg, ctx);
 	// Renamed outside Obsidian: the choice stays on the old path.
-	fs.drop(path.join(vault, "skills/journal")).file(path.join(vault, "skills/diary/SKILL.md"));
+	fs.drop(path.join(srcA, "journal")).file(path.join(srcA, "diary/SKILL.md"));
 	const ops = plan(cfg, ctx);
 	assert.deepEqual(rel(ops.filter((op) => op.kind !== "conflict")), ["remove .claude/skills/journal"]);
 	const held = ops.filter((op) => op.kind === "conflict");
 	assert.deepEqual(held.map((op) => [op.name, op.target]), [["diary", null]]);
-	assert.match(held[0].kind === "conflict" ? held[0].reason : "", /custom folders are kept for skills\/journal/);
+	assert.match(held[0].kind === "conflict" ? held[0].reason : "", /单独设置仍为 .*journal 保留/);
 	// Handing the choice to the renamed skill sends it where the old one went.
-	cfg.skillRouting = { "skills/diary": cfg.skillRouting["skills/journal"] };
+	cfg.skillRouting = { [toPosix(path.join(srcA, "diary"))]: cfg.skillRouting[journalKey] };
 	assert.deepEqual(rel(plan(cfg, ctx)), ["remove .claude/skills/journal", "create .claude/skills/diary"]);
 });
 
 test("skills that were already linked are not held back", () => {
 	const fs = new FakeFs();
+	fs.dir(srcA).file(path.join(srcA, "review/SKILL.md"));
 	fs.dir(at(".agents/skills")).file(at(".claude/settings.json")).dir(at(".claude/skills"));
-	fs.file(path.join(vault, "skills/review/SKILL.md"));
 	const { ctx, cfg } = setup(fs);
+	cfg.sources = [{ path: srcA, routing: { mode: "all", except: [] } }];
 	apply(plan(cfg, ctx), fs);
 	cfg.managedLinks = collectManagedLinks(cfg, ctx);
-	cfg.skillRouting = { "skills/gone": { mode: "only", only: [] } };
+	cfg.skillRouting = { [toPosix(path.join(srcA, "gone"))]: { mode: "only", only: [] } };
 	assert.deepEqual(plan(cfg, ctx), []);
-});
-
-// 1.0 claimed every link into the vault. A config folder above the skills, for example in a parent of
-// the skills folder that was once opened as a vault of its own, must not hide this vault's links.
-for (const [skillsFolder, configAt] of [
-	["AI/skills", "AI"],
-	["skills", "skills"],
-	["skills", "skills/personal"],
-])
-	test(`after upgrading from 1.0, a config folder in ${configAt} does not hide links to skills in ${skillsFolder}`, () => {
-		const fs = new FakeFs();
-		fs.dir(at(".agents/skills")).file(at(".claude/settings.json")).dir(at(".claude/skills"));
-		const { ctx, cfg } = setup(fs);
-		cfg.skillsFolder = skillsFolder;
-		const skills = path.join(vault, skillsFolder);
-		fs.dir(path.join(vault, configAt, ".obsidian"));
-		for (const name of ["review", "lint", "personal/journal"]) fs.file(path.join(skills, name, "SKILL.md"));
-		// What 1.0.1 and 1.0.2 left: every skill linked where its group goes, and recorded.
-		cfg.managedLinks = {};
-		for (const [dir, names] of [
-			[".agents/skills", ["review", "lint"]],
-			[".claude/skills", ["review", "lint", "personal/journal"]],
-		] as const)
-			for (const name of names) {
-				const link = at(dir, path.basename(name));
-				fs.link(link, path.join(skills, name));
-				cfg.managedLinks[link] = path.join(skills, name);
-			}
-		assert.deepEqual(rel(plan(cfg, ctx)), []);
-		assert.deepEqual(collectManagedLinks(cfg, ctx), cfg.managedLinks);
-
-		// Outside Obsidian, lint is deleted and review renamed: the stale links go, as in 1.0.
-		fs.drop(path.join(skills, "lint")).drop(path.join(skills, "review")).file(path.join(skills, "review-v2/SKILL.md"));
-		assert.deepEqual(rel(plan(cfg, ctx)).sort(), [
-			"create .agents/skills/review-v2",
-			"create .claude/skills/review-v2",
-			"remove .agents/skills/lint",
-			"remove .agents/skills/review",
-			"remove .claude/skills/lint",
-			"remove .claude/skills/review",
-		]);
-		assert.deepEqual(apply(plan(cfg, ctx), fs).failed, []);
-		cfg.managedLinks = collectManagedLinks(cfg, ctx);
-		assert.equal(Object.keys(cfg.managedLinks).length, 3);
-		assert.deepEqual(plan(cfg, ctx), []);
-
-		// Turning a folder off unlinks it, and "Remove all links" removes every link.
-		cfg.targets[1].enabled = false;
-		assert.deepEqual(rel(plan(cfg, ctx)).sort(), ["remove .claude/skills/journal", "remove .claude/skills/review-v2"]);
-		cfg.targets[1].enabled = true;
-		assert.deepEqual(rel(planRemoval(cfg, ctx)).sort(), [
-			"remove .agents/skills/review-v2",
-			"remove .claude/skills/journal",
-			"remove .claude/skills/review-v2",
-		]);
-	});
-
-test("after upgrading from 1.0, a case-only clash keeps the link where 1.0 left it", () => {
-	const { fs, ctx, cfg } = caseInsensitive();
-	fs.file(path.join(vault, "skills/Lint/SKILL.md")).file(path.join(vault, "skills/personal/lint/SKILL.md"));
-	// 1.0 linked personal/lint first; once Lint appeared it failed to link it on every sync.
-	fs.link(at(".agents/skills/Lint"), path.join(vault, "skills/Lint"));
-	fs.link(at(".claude/skills/lint"), path.join(vault, "skills/personal/lint"));
-	const ops = plan(cfg, ctx);
-	assert.deepEqual(rel(ops), ["conflict .claude/skills/Lint"]);
-	assert.equal(ops[0].target, "claude");
-	assert.match(ops[0].kind === "conflict" ? ops[0].reason : "", /differ only in letter case/);
-	assert.deepEqual(apply(ops, fs).failed, []);
-	assert.deepEqual(fs.links(at(".claude/skills")), { lint: path.join(vault, "skills/personal/lint") });
-	assert.deepEqual(rel(plan(cfg, ctx)), ["conflict .claude/skills/Lint"]);
 });

@@ -1,8 +1,18 @@
 {
-  "name": "obsidian-skill-symlinks",
+  "name": "skill-hub",
   "version": "1.1.0",
   "private": true,
-  "description": "Link agent skill folders from an Obsidian vault into Claude Code, Codex, Cursor and other agents.",
+  "description": "Manage skill folders anywhere on your computer and link each skill into Claude Code, Codex, Cursor and other agent skill folders.",
+  "author": "SN",
+  "license": "MIT",
+  "homepage": "https://github.com/qwq2020/skill-hub",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/qwq2020/skill-hub.git"
+  },
+  "bugs": {
+    "url": "https://github.com/qwq2020/skill-hub/issues"
+  },
   "type": "module",
   "scripts": {
     "dev": "node esbuild.config.mjs",
@@ -10,7 +20,6 @@
     "lint": "eslint .",
     "test": "node --test test/*.test.ts"
   },
-  "license": "MIT",
   "devDependencies": {
     "@eslint/js": "^9.39.5",
     "@eslint/json": "^0.14.0",

@@ -1,4 +1,4 @@
-// Targets, groups and routing: the shapes stored in settings and the rules that connect them.
+// Targets, sources and routing: the shapes stored in settings and the rules that connect them.
 import * as path from "path";
 import type { Env } from "./fsys.ts";
 import { type Resolved, resolvePath } from "./paths.ts";
@@ -21,8 +21,12 @@ export interface Target {
 /** Which targets receive a set of skills. "all" includes targets added later; "only" does not. */
 export type Routing = { mode: "all"; except: string[] } | { mode: "only"; only: string[] };
 
-export interface Group {
-	folder: string; // relative to the skills folder; "" is the top level
+/**
+ * A folder the plugin manages skills from, anywhere on this computer. If the folder itself has a SKILL.md
+ * it is one skill; otherwise each of its direct subfolders is a skill. `routing` is where its skills go.
+ */
+export interface Source {
+	path: string; // may start with "~" and use $NAME or ${NAME}
 	routing: Routing;
 }
 
@@ -70,12 +74,12 @@ export function claudeConfigOf(target: Pick<Target, "kind" | "path">, env: Env):
 
 const baseName = (p: string): string => p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "";
 
-// "~/.claude" -> "Claude Code", "~/.claude-work" -> "Claude Code (work)", "/x/claude-home" -> "Claude Code (home)".
+// "~/.claude" -> "Claude Code", "~/.claude-work" -> "Claude Code（work）", "/x/claude-home" -> "Claude Code（home）".
 export function claudeLabel(configPath: string): string {
 	const name = baseName(configPath).replace(/^\./, "");
 	if (/^claude$/i.test(name)) return "Claude Code";
 	const suffix = name.replace(/^claude[-_.]?/i, "");
-	return `Claude Code (${suffix || name || configPath})`;
+	return `Claude Code（${suffix || name || configPath}）`;
 }
 
 export function uniqueId(base: string, taken: Iterable<string>): string {
@@ -97,18 +101,18 @@ export const CLAUDE_CONFIG_PATH = "~/.claude";
 // Gemini CLI, OpenCode and most other agents read ~/.agents/skills; Antigravity's agent (agy, also inside
 // T3 Code) reads neither it nor Claude Code's folders, only ~/.gemini/config/skills.
 export const AGENT_FOLDERS = [
-	{ id: "agents", label: "Shared agent skills", path: SHARED_AGENTS_PATH },
+	{ id: "agents", label: "共享 Agent 目录", path: SHARED_AGENTS_PATH },
 	{ id: "antigravity", label: "Antigravity", path: ANTIGRAVITY_PATH },
 ] as const;
 
 // Claude Code reads only the skills folder of its config folder. Agents' own folders are left out:
 // linking there too lists skills twice.
 export const defaultTargets = (): Target[] => [
-	{ id: "agents", label: "Shared agent skills", kind: "folder", path: SHARED_AGENTS_PATH, enabled: true },
+	{ id: "agents", label: "共享 Agent 目录", kind: "folder", path: SHARED_AGENTS_PATH, enabled: true },
 	{ id: "claude", label: "Claude Code", kind: "claude", path: CLAUDE_CONFIG_PATH, enabled: true },
 ];
 
-/** A new target for a path typed by the user or read from old settings. */
+/** A new target for a path typed by the user. */
 export function targetFor(value: string, kind: TargetKind | "auto", taken: string[]): Target {
 	const p = value.trim();
 	const claudeSkills = /^(.*?)[\\/]+skills[\\/]*$/.exec(p);

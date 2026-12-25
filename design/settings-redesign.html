@@ -1,0 +1,759 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Skill Hub · 设置页设计稿（中文界面）</title>
+<style>
+	:root {
+		--page-bg: #111214;
+		--window-bg: #1e1e1e;
+		--sidebar-bg: #1a1a1a;
+		--panel-bg: #262626;
+		--card-bg: #242424;
+		--input-bg: #1b1b1b;
+		--border: #3a3a3a;
+		--border-soft: #303030;
+		--text: #dddddd;
+		--text-soft: #b3b3b3;
+		--muted: #8c8c8c;
+		--accent: #8a5cf5;
+		--accent-soft: rgba(138, 92, 245, 0.16);
+		--accent-border: rgba(138, 92, 245, 0.55);
+		--danger: #e06c6c;
+		--good: #5fb987;
+		--radius: 8px;
+		--mono: "Cascadia Code", "JetBrains Mono", Consolas, "Courier New", monospace;
+	}
+	* { box-sizing: border-box; }
+	html, body { margin: 0; padding: 0; }
+	body {
+		background:
+			radial-gradient(900px 500px at 15% -10%, rgba(138, 92, 245, 0.16), transparent 60%),
+			radial-gradient(700px 400px at 100% 0%, rgba(85, 130, 255, 0.09), transparent 55%),
+			var(--page-bg);
+		color: var(--text);
+		font-family: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+		font-size: 14px;
+		line-height: 1.5;
+		min-height: 100vh;
+		padding: 28px 24px 56px;
+	}
+	.page { max-width: 1280px; margin: 0 auto; }
+	.page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 18px; flex-wrap: wrap; }
+	.page-head h1 { margin: 0 0 4px; font-size: 21px; font-weight: 650; letter-spacing: 0.2px; }
+	.page-head p { margin: 0; color: var(--muted); font-size: 13px; }
+	.draft-badge {
+		display: inline-flex; align-items: center; gap: 6px;
+		background: var(--accent-soft); color: #c9b6ff; border: 1px solid var(--accent-border);
+		padding: 4px 10px; border-radius: 999px; font-size: 12px; white-space: nowrap;
+	}
+	.layout { display: grid; grid-template-columns: minmax(0, 1fr) 318px; gap: 22px; align-items: start; }
+
+	/* ===== Obsidian 设置窗口外壳 ===== */
+	.ob-window {
+		position: relative;
+		background: var(--window-bg);
+		border: 1px solid #333;
+		border-radius: 12px;
+		box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55), 0 2px 0 rgba(255,255,255,0.03) inset;
+		overflow: hidden;
+		display: grid; grid-template-columns: 186px minmax(0, 1fr);
+		min-height: 760px;
+	}
+	.ob-sidebar { background: var(--sidebar-bg); border-right: 1px solid #2c2c2c; padding: 16px 10px; }
+	.ob-sidebar-title { font-size: 11px; letter-spacing: 0.08em; color: var(--muted); padding: 4px 10px 10px; }
+	.ob-tab { padding: 7px 10px; border-radius: 6px; color: var(--text-soft); font-size: 13px; margin-bottom: 2px; }
+	.ob-tab.active { background: var(--accent-soft); color: #d9ccff; font-weight: 600; box-shadow: inset 2px 0 0 var(--accent); }
+	.ob-content { padding: 22px 26px 30px; min-width: 0; }
+	.ob-content h1 { font-size: 20px; margin: 0 0 2px; font-weight: 650; }
+	.ob-content .page-sub { color: var(--muted); font-size: 12.5px; margin: 0 0 20px; }
+
+	/* ===== 设置通用布局 ===== */
+	.section { padding: 14px 0 16px; border-bottom: 1px solid var(--border-soft); }
+	.section:first-of-type { padding-top: 0; }
+	.section:last-child { border-bottom: none; }
+	.section-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin-bottom: 4px; }
+	.section-head h2 { font-size: 15px; margin: 0 0 3px; font-weight: 650; display: flex; align-items: center; gap: 7px; }
+	.desc { color: var(--muted); font-size: 12.5px; margin: 0; line-height: 1.55; }
+	.row { display: flex; align-items: flex-start; gap: 14px; padding: 9px 0; }
+	.row .row-main { flex: 1; min-width: 0; }
+	.row .row-name { font-size: 13.5px; color: var(--text); margin-bottom: 1px; }
+	.row .row-desc { font-size: 12px; color: var(--muted); word-break: break-word; }
+	.controls { display: flex; align-items: center; gap: 6px; flex-shrink: 0; padding-top: 2px; }
+
+	/* 按钮 / 输入框 */
+	button { font-family: inherit; font-size: 12.5px; color: var(--text); cursor: pointer; }
+	.btn {
+		background: #2f2f2f; border: 1px solid #454545; border-radius: 6px; padding: 5px 12px;
+		transition: background .12s, border-color .12s; white-space: nowrap;
+	}
+	.btn:hover { background: #3a3a3a; border-color: #555; }
+	.btn.cta { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+	.btn.cta:hover { background: #9a73f7; }
+	.btn.ghost { background: transparent; border-color: transparent; color: var(--text-soft); }
+	.btn.ghost:hover { background: #2e2e2e; color: var(--text); }
+	.btn.small { padding: 3px 9px; font-size: 12px; }
+	.icon-btn {
+		width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center;
+		background: transparent; border: 1px solid transparent; border-radius: 6px; color: var(--muted); padding: 0;
+	}
+	.icon-btn:hover { background: #333; color: var(--text); border-color: #444; }
+	.icon-btn.danger:hover { color: #ff8d8d; background: rgba(224, 108, 108, 0.12); border-color: rgba(224, 108, 108, 0.35); }
+	.text-input, select {
+		background: var(--input-bg); color: var(--text); border: 1px solid var(--border);
+		border-radius: 6px; padding: 6px 9px; font-size: 13px; outline: none; font-family: inherit;
+	}
+	.text-input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+	.text-input::placeholder { color: #666; }
+	select { padding-right: 26px; }
+
+	/* 开关 */
+	.switch { position: relative; display: inline-block; width: 38px; height: 21px; flex-shrink: 0; }
+	.switch input { opacity: 0; width: 0; height: 0; }
+	.slider { position: absolute; cursor: pointer; inset: 0; background: #4a4a4a; transition: .15s; border-radius: 999px; }
+	.slider:before { content: ""; position: absolute; height: 15px; width: 15px; left: 3px; bottom: 3px; background: #fff; border-radius: 50%; transition: .15s; }
+	.switch input:checked + .slider { background: var(--accent); }
+	.switch input:checked + .slider:before { transform: translateX(17px); }
+
+	/* 标号提示针 */
+	.pin {
+		display: inline-flex; align-items: center; justify-content: center; width: 17px; height: 17px; flex-shrink: 0;
+		border-radius: 50%; background: var(--accent); color: #fff; font-size: 10.5px; font-weight: 700;
+		box-shadow: 0 0 0 3px rgba(138, 92, 245, 0.18); vertical-align: middle;
+	}
+
+	/* ===== 技能目录（来源）卡片 ===== */
+	.source-list { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+	.source-card {
+		background: var(--card-bg); border: 1px solid var(--border-soft); border-radius: var(--radius);
+		padding: 10px 10px 12px; transition: border-color .15s;
+	}
+	.source-card:hover { border-color: #464646; }
+	.source-head { display: flex; align-items: center; gap: 8px; }
+	.source-path { flex: 1; min-width: 0; font-family: var(--mono); font-size: 12.5px; padding: 7px 10px; }
+	.source-meta { display: flex; align-items: center; gap: 8px; margin: 7px 2px 0; font-size: 11.5px; color: var(--muted); flex-wrap: wrap; }
+	.badge {
+		display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; border-radius: 999px;
+		font-size: 11px; border: 1px solid #3d3d3d; background: #2c2c2c; color: #bdbdbd;
+	}
+	.badge .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+	.badge.single .dot { background: #e0a94f; }
+	.badge.new .dot { background: #6f6f6f; }
+	.badge.warn .dot { background: #e06c6c; }
+	.routing-box {
+		margin-top: 9px; padding: 8px 10px 9px 12px;
+		background: #1f1f1f; border: 1px solid #343434; border-left: 2px solid var(--accent-border); border-radius: 6px;
+	}
+	.routing-top { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+	.routing-label { font-size: 12px; color: var(--text-soft); white-space: nowrap; }
+	.routing-top select { font-size: 12.5px; padding: 4px 26px 4px 8px; }
+	.routing-hint { font-size: 11.5px; color: var(--muted); margin-left: auto; }
+	.check-row { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 8px; }
+	.check-row label { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: #cfcfcf; cursor: pointer; user-select: none; }
+	.check-row input[type="checkbox"] { accent-color: var(--accent); width: 14px; height: 14px; margin: 0; cursor: pointer; }
+	.check-row label.off { color: #777; }
+
+	/* 按钮组 / 建议行 */
+	.add-row { margin-top: 10px; }
+	.suggested-title { margin-top: 14px; }
+	.tag-soft { font-size: 11px; color: var(--muted); border: 1px solid #3a3a3a; border-radius: 999px; padding: 1px 8px; }
+
+	/* 空状态 */
+	.empty {
+		border: 1px dashed #3c3c3c; border-radius: var(--radius); padding: 18px 14px; text-align: center;
+		color: var(--muted); font-size: 12.5px; margin-top: 12px;
+	}
+
+	/* 技能列表 */
+	.skill-name { font-family: var(--mono); font-size: 12.5px; }
+	.skill-route { margin-top: 6px; }
+	.missing-note { margin-top: 12px; padding: 9px 12px; border-radius: 6px; background: #2a2320; border: 1px solid #523b30; color: #d3b09c; font-size: 12px; }
+
+	/* ===== 弹窗 ===== */
+	.modal-overlay {
+		position: fixed; inset: 0; background: rgba(0, 0, 0, 0.62); display: flex; align-items: center; justify-content: center;
+		z-index: 50; padding: 20px;
+	}
+	.modal {
+		width: min(480px, 100%); background: #252525; border: 1px solid #424242; border-radius: 10px;
+		box-shadow: 0 30px 80px rgba(0,0,0,0.6); padding: 18px 20px 16px;
+	}
+	.modal h3 { margin: 0 0 14px; font-size: 16px; font-weight: 650; }
+	.modal-field { margin-bottom: 13px; }
+	.modal-field label { display: block; font-size: 13px; margin-bottom: 3px; }
+	.modal-field .hint { color: var(--muted); font-size: 11.5px; margin: 0 0 6px; line-height: 1.5; }
+	.modal-field .text-input, .modal-field select { width: 100%; font-size: 13px; padding: 7px 9px; }
+	.modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+
+	/* ===== 右侧讨论栏 ===== */
+	.notes {
+		position: sticky; top: 20px; background: rgba(32, 32, 36, 0.86); border: 1px solid #35353c; border-radius: 12px;
+		padding: 16px 16px 14px; backdrop-filter: blur(6px);
+	}
+	.notes h2 { font-size: 14px; margin: 0 0 3px; font-weight: 650; }
+	.notes .notes-sub { color: var(--muted); font-size: 12px; margin: 0 0 12px; }
+	.note-item { display: flex; gap: 10px; padding: 9px 0; border-top: 1px solid #303038; }
+	.note-item:first-of-type { border-top: none; padding-top: 4px; }
+	.note-item .pin { margin-top: 2px; }
+	.note-item .note-body { font-size: 12.5px; color: #cfcfcf; line-height: 1.6; }
+	.note-item .note-body b { color: #fff; font-weight: 600; }
+	.note-item .note-body .k { font-family: var(--mono); font-size: 11.5px; color: #d6c8ff; background: rgba(138,92,245,0.14); padding: 0 4px; border-radius: 3px; }
+	.try-box { margin-top: 12px; padding: 10px 11px; border-radius: 8px; background: rgba(138, 92, 245, 0.10); border: 1px solid rgba(138, 92, 245, 0.28); font-size: 12px; color: #cbbcf5; line-height: 1.65; }
+	.try-box b { color: #e6dcff; }
+
+	/* ===== 轻提示 ===== */
+	#toast {
+		position: fixed; left: 50%; bottom: 26px; transform: translate(-50%, 16px); opacity: 0; pointer-events: none;
+		background: #2f2f35; border: 1px solid #4a4a55; color: #eee; padding: 8px 14px; border-radius: 8px;
+		font-size: 12.5px; transition: opacity .18s, transform .18s; z-index: 80; box-shadow: 0 12px 30px rgba(0,0,0,0.4);
+	}
+	#toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+	@media (max-width: 1080px) {
+		.layout { grid-template-columns: 1fr; }
+		.notes { position: static; order: -1; }
+	}
+	@media (max-width: 760px) {
+		body { padding: 14px 10px 40px; }
+		.ob-window { grid-template-columns: 1fr; }
+		.ob-sidebar { display: none; }
+		.ob-content { padding: 16px 14px 22px; }
+		.routing-hint { margin-left: 0; }
+	}
+</style>
+</head>
+<body>
+<div class="page">
+	<div class="page-head">
+		<div>
+			<h1>Skill Hub · 设置页设计稿（中文界面）</h1>
+			<p>多来源技能目录改造 · 全部界面文案已改为中文，重点确认「每个来源路径自带路由」的样式与「Agent 目录（分发路径）」的添加方式</p>
+		</div>
+		<span class="draft-badge">● 设计稿，仅供讨论 · 左侧可交互</span>
+	</div>
+
+	<div class="layout">
+		<!-- ===== 模拟 Obsidian 设置窗口 ===== -->
+		<div class="ob-window">
+			<nav class="ob-sidebar">
+				<div class="ob-sidebar-title">Obsidian 设置</div>
+				<div class="ob-tab">通用</div>
+				<div class="ob-tab">编辑器</div>
+				<div class="ob-tab">文件与链接</div>
+				<div class="ob-tab">外观</div>
+				<div class="ob-tab">快捷键</div>
+				<div class="ob-tab">第三方插件</div>
+				<div class="ob-tab active">Skill Hub</div>
+			</nav>
+			<main class="ob-content">
+				<h1>Skill Hub</h1>
+				<p class="page-sub">把 Agent 技能留在它们原本所在的位置，并链接到各 Agent 读取技能的目录。</p>
+				<div id="settings"></div>
+			</main>
+		</div>
+
+		<!-- ===== 右侧讨论要点 ===== -->
+		<aside class="notes">
+			<h2>讨论要点</h2>
+			<p class="notes-sub">左侧界面可以直接点一点，感受交互</p>
+			<div id="notes"></div>
+			<div class="try-box">
+				<b>可以试试：</b><br>
+				1. 点「添加目录」新增一行技能目录，再点垃圾桶删掉；<br>
+				2. 切换某行的 <span class="k">分发到</span> 下拉，看复选框和提示怎么变；<br>
+				3. 点「Agent 目录」右上角 <span class="k">添加目录</span> 加一个分发目标，观察「所有 Agent 目录」和「仅选中的目录」对它有什么不同。
+			</div>
+		</aside>
+	</div>
+</div>
+
+<div id="modal-root"></div>
+<div id="toast"></div>
+
+<script>
+/* ===================== 图标 ===================== */
+const ICONS = {
+	trash: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg>',
+	pencil: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
+	x: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+};
+
+/* ===================== 演示数据 ===================== */
+const state = {
+	enabled: true,
+	requireSkillMd: true,
+	targets: [
+		{ id: 'agents', label: '共享 Agent 目录', kind: 'folder', path: '~/.agents/skills', enabled: true },
+		{ id: 'claude', label: 'Claude Code', kind: 'claude', path: '~/.claude', enabled: true },
+		{ id: 'claude-work', label: 'Claude Code（工作）', kind: 'claude', path: '~/.claude-work', enabled: false },
+	],
+	suggestions: [
+		{ id: 'antigravity', label: 'Antigravity', kind: 'folder', path: '~/.gemini/config/skills' },
+	],
+	sources: [
+		{
+			path: 'C:\\Users\\98611\\DoubaoWork\\skills',
+			kind: 'set', count: 12,
+			routing: { mode: 'all', except: ['claude-work'] },
+		},
+		{
+			path: 'D:\\AKMS\\B_Growth\\B项目区_知识管理系统\\skill-hub\\design\\my-skill',
+			kind: 'single',
+			routing: { mode: 'only', only: ['claude'] },
+		},
+		{
+			path: 'D:\\OtherProject\\.agents\\skills',
+			kind: 'set', count: 4,
+			routing: { mode: 'all', except: [] },
+		},
+	],
+	skillRouting: {
+		'C:\\Users\\98611\\DoubaoWork\\skills\\longform-writer': { mode: 'only', only: ['agents', 'claude'] },
+	},
+	skills: [
+		{ name: 'longform-writer', dir: 'C:\\Users\\98611\\DoubaoWork\\skills\\longform-writer', sourceIndex: 0 },
+		{ name: 'article-analyzer', dir: 'C:\\Users\\98611\\DoubaoWork\\skills\\article-analyzer', sourceIndex: 0 },
+		{ name: 'my-skill', dir: 'D:\\AKMS\\B_Growth\\B项目区_知识管理系统\\skill-hub\\design\\my-skill', sourceIndex: 1 },
+		{ name: 'web-scraper', dir: 'D:\\OtherProject\\.agents\\skills\\web-scraper', sourceIndex: 2 },
+	],
+	modal: null, // { mode: 'add' | 'edit', targetId, kind, path, label }
+};
+
+/* ===================== 工具函数 ===================== */
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const routes = (routing, id) => routing.mode === 'all' ? !routing.except.includes(id) : routing.only.includes(id);
+
+function setRoute(routing, id, on) {
+	if (routing.mode === 'all') {
+		const except = routing.except.filter((x) => x !== id);
+		routing.except = on ? except : [...except, id];
+	} else {
+		const only = routing.only.filter((x) => x !== id);
+		routing.only = on ? [...only, id] : only;
+	}
+}
+
+function setMode(routing, mode) {
+	if (routing.mode === mode) return;
+	const ids = state.targets.map((t) => t.id);
+	const selected = ids.filter((id) => routes(routing, id));
+	if (mode === 'all') {
+		routing.mode = 'all';
+		routing.except = ids.filter((id) => !selected.includes(id));
+		delete routing.only;
+	} else {
+		routing.mode = 'only';
+		routing.only = selected;
+		delete routing.except;
+	}
+}
+
+function uniqueId(base, taken) {
+	const slug = String(base).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'folder';
+	if (!taken.includes(slug)) return slug;
+	for (let i = 2; ; i++) if (!taken.includes(slug + '-' + i)) return slug + '-' + i;
+}
+
+function toast(msg) {
+	const node = document.getElementById('toast');
+	node.textContent = msg;
+	node.classList.add('show');
+	clearTimeout(toast.timer);
+	toast.timer = setTimeout(() => node.classList.remove('show'), 2600);
+}
+
+/* ===================== 渲染：设置主体 ===================== */
+function targetCheckboxes(routing, dataAttrs) {
+	return '<div class="check-row">' + state.targets.map((t) => {
+		const off = t.enabled ? '' : ' off';
+		const label = t.enabled ? t.label : t.label + '（已关闭）';
+		return `<label class="${off}"><input type="checkbox" ${dataAttrs} data-target-id="${esc(t.id)}" ${routes(routing, t.id) ? 'checked' : ''}>${esc(label)}</label>`;
+	}).join('') + '</div>';
+}
+
+function modeSelect(routing, dataAttr) {
+	return `<select ${dataAttr}>
+		<option value="all" ${routing.mode === 'all' ? 'selected' : ''}>所有 Agent 目录（含以后新增的）</option>
+		<option value="only" ${routing.mode === 'only' ? 'selected' : ''}>仅选中的 Agent 目录</option>
+	</select>`;
+}
+
+function routingHint(routing) {
+	return routing.mode === 'all'
+		? '以后新增的目录也会自动收到'
+		: '以后新增的目录不会收到这些 Skill';
+}
+
+function renderSources() {
+	const cards = state.sources.map((s, i) => {
+		const badge = s.kind === 'single'
+			? '<span class="badge single"><span class="dot"></span>单个 Skill · 含 SKILL.md</span>'
+			: s.kind === 'set'
+				? `<span class="badge"><span class="dot"></span>技能集合 · 找到 ${s.count} 个 Skill</span>`
+				: '<span class="badge new"><span class="dot"></span>新添加的目录 · 关闭设置后扫描识别</span>';
+		const autoNote = s.kind === 'single'
+			? '这个目录本身就是一个 Skill，不再扫描它的子文件夹。'
+			: s.kind === 'set'
+				? '它的每个直接子文件夹各算一个 Skill。'
+				: '含 SKILL.md 则为单个 Skill，否则按直接子文件夹扫描。';
+		return `
+		<div class="source-card">
+			<div class="source-head">
+				<input class="text-input source-path" data-source-index="${i}" value="${esc(s.path)}" placeholder="D:\\projects\\my-skills   或   ~/skills/my-skill" spellcheck="false">
+				<button class="icon-btn danger" data-action="remove-source" data-index="${i}" title="移除这个技能目录及其链接">${ICONS.trash}</button>
+			</div>
+			<div class="source-meta">${badge}<span>${esc(autoNote)}</span></div>
+			<div class="routing-box">
+				<div class="routing-top">
+					<span class="routing-label">分发到</span>
+					${modeSelect(s.routing, `data-source-mode="${i}"`)}
+					<span class="routing-hint">${esc(routingHint(s.routing))}</span>
+				</div>
+				${targetCheckboxes(s.routing, `data-source-check="${i}"`)}
+			</div>
+		</div>`;
+	}).join('');
+	return `
+	<div class="section">
+		<div class="section-head">
+			<div>
+				<h2>技能目录 <span class="pin">1</span></h2>
+				<p class="desc">你统一管理和分发的技能所在目录，可以在本机任意位置。目录本身含 SKILL.md 就算一个 Skill；否则它的每个直接子文件夹各算一个 Skill。路径可以用 ~ 开头，也支持环境变量。</p>
+			</div>
+			<button class="btn" data-action="add-source">添加目录</button>
+		</div>
+		${state.sources.length ? `<div class="source-list">${cards}</div>` : '<div class="empty">还没有技能目录。点击右上角「添加目录」添加任意多条路径 —— 每个 Skill 都可以留在它原来的项目文件夹里。</div>'}
+	</div>`;
+}
+
+function renderTargets() {
+	const rows = state.targets.map((t) => {
+		const kind = t.kind === 'claude' ? 'Claude 配置目录' : '技能目录';
+		return `
+		<div class="row">
+			<div class="row-main">
+				<div class="row-name">${esc(t.label)}</div>
+				<div class="row-desc">${kind}：${esc(t.path)}</div>
+			</div>
+			<div class="controls">
+				<button class="icon-btn" data-action="edit-target" data-target-id="${esc(t.id)}" title="编辑">${ICONS.pencil}</button>
+				<label class="switch" title="启用 / 停用"><input type="checkbox" data-action="toggle-target" data-target-id="${esc(t.id)}" ${t.enabled ? 'checked' : ''}><span class="slider"></span></label>
+				<button class="icon-btn danger" data-action="remove-target" data-target-id="${esc(t.id)}" title="移除并删除它创建的链接">${ICONS.trash}</button>
+			</div>
+		</div>`;
+	}).join('');
+	const suggestions = state.suggestions.map((s) => `
+		<div class="row">
+			<div class="row-main">
+				<div class="row-name">${esc(s.label)}</div>
+				<div class="row-desc">在本机发现 · ${s.kind === 'claude' ? 'Claude 配置目录' : '技能目录'}：${esc(s.path)}</div>
+			</div>
+			<div class="controls">
+				<button class="btn small" data-action="add-suggestion" data-target-id="${esc(s.id)}">添加</button>
+				<button class="icon-btn" data-action="dismiss-suggestion" data-target-id="${esc(s.id)}" title="忽略">${ICONS.x}</button>
+			</div>
+		</div>`).join('');
+	return `
+	<div class="section">
+		<div class="section-head">
+			<div>
+				<h2>Agent 目录（分发路径） <span class="pin">2</span></h2>
+				<p class="desc">链接会建在这些目录里 —— 也就是各个 Agent 读取技能的位置。若类型是 Claude 配置目录，请填它的配置目录（如 ~/.claude），链接会自动建到它下面的 skills 子目录。路径可以用 ~ 开头，也支持环境变量。</p>
+			</div>
+			<button class="btn" data-action="add-target">添加目录</button>
+		</div>
+		${rows || '<div class="empty">还没有 Agent 目录。点击「添加目录」添加一个。</div>'}
+		${state.suggestions.length ? `<div class="suggested-title"><span class="tag-soft">电脑上发现的目录</span><span class="desc" style="margin-left:8px">以下目录未自动添加，需要时点「添加」。</span></div>${suggestions}` : ''}
+	</div>`;
+}
+
+function renderSkills() {
+	const visible = state.skills.filter((sk) => state.sources[sk.sourceIndex]);
+	if (!visible.length) return '';
+	const rows = visible.map((sk) => {
+		const overrides = state.skillRouting;
+		const src = state.sources[sk.sourceIndex];
+		const custom = overrides[sk.dir];
+		let routeBlock = '';
+		if (custom) {
+			routeBlock = `<div class="skill-route">${targetCheckboxes(custom, `data-skill-check="${esc(sk.dir)}"`)}</div>`;
+		}
+		return `
+		<div class="row">
+			<div class="row-main">
+				<div class="row-name skill-name">${esc(sk.name)}</div>
+				<div class="row-desc">${esc(sk.dir)}</div>
+				${routeBlock}
+			</div>
+			<div class="controls" style="flex-direction:column;align-items:flex-end;gap:6px">
+				<select data-skill-mode="${esc(sk.dir)}">
+					<option value="group" ${custom ? '' : 'selected'}>跟随所在目录</option>
+					<option value="custom" ${custom ? 'selected' : ''}>单独设置</option>
+				</select>
+				${custom ? '<span class="desc">已启用单独设置</span>' : '<span class="desc">跟随所在目录的分发规则</span>'}
+			</div>
+		</div>`;
+	}).join('');
+	return `
+	<div class="section">
+		<div class="section-head">
+			<div>
+				<h2>Skill 列表 <span class="pin">3</span></h2>
+				<p class="desc">每个 Skill 默认跟随它所在技能目录的分发规则。改成「单独设置」可以为这一个 Skill 单独勾选 Agent 目录。单独设置只跟随 Obsidian 内的改名，库外改名不会自动跟随。</p>
+			</div>
+		</div>
+		${rows}
+		<div class="missing-note">示例：某个单独设置的 Skill 在库外被改名后，它原来的设置会保留在这里等待你确认（沿用现有逻辑）。</div>
+	</div>`;
+}
+
+function render() {
+	const settings = document.getElementById('settings');
+	settings.innerHTML = `
+		<div class="section">
+			<div class="row" style="padding-top:0">
+				<div class="row-main">
+					<div class="row-name">同步</div>
+					<div class="row-desc">把技能链接维护到下方各个 Agent 目录里。开启同步时会先展示所有变更。
+					关闭设置窗口时，以下修改会直接生效（不弹预览），可先点「预览」确认。</div>
+				</div>
+				<div class="controls">
+					<label class="switch"><input type="checkbox" data-action="toggle-sync" ${state.enabled ? 'checked' : ''}><span class="slider"></span></label>
+					<button class="btn">预览</button>
+					<button class="btn">立即同步</button>
+				</div>
+			</div>
+		</div>
+		${renderSources()}
+		<div class="section">
+			<div class="row" style="padding-top:0">
+				<div class="row-main">
+					<div class="row-name">仅识别含 SKILL.md 的文件夹</div>
+					<div class="row-desc">文件夹里没有 SKILL.md 时，暂不把它当作 Skill。</div>
+				</div>
+				<div class="controls">
+					<label class="switch"><input type="checkbox" data-action="toggle-skillmd" ${state.requireSkillMd ? 'checked' : ''}><span class="slider"></span></label>
+				</div>
+			</div>
+		</div>
+		${renderTargets()}
+		${renderSkills()}
+	`;
+}
+
+function renderNotes() {
+	document.getElementById('notes').innerHTML = `
+		<div class="note-item"><span class="pin">1</span><div class="note-body"><b>技能目录（来源）</b><br>一行一个路径，不限条数。右上角 <span class="k">添加目录</span> 新增一行，行尾垃圾桶删除；路径框直接编辑。支持绝对路径、<span class="k">~</span> 和 <span class="k">$变量</span>，可以指向「装着多个 Skill 的文件夹」，也可以直接指向「某个 Skill 文件夹」，插件自动识别。</div></div>
+		<div class="note-item"><span class="pin">2</span><div class="note-body"><b>Agent 目录（分发路径）</b><br>就是各 Agent 读取 Skill 的目录，单独在这里管理：点右上角 <span class="k">添加目录</span> 弹窗，选类型（技能目录 / Claude 配置目录）、填路径和名称；还保留编辑、启用/停用、删除和从建议列表一键添加。</div></div>
+		<div class="note-item"><span class="pin">3</span><div class="note-body"><b>每个来源自带路由（本次重点）</b><br>紧贴在每行路径下面的紫色小区域就是它的分发规则：下拉选 <span class="k">所有 Agent 目录（含以后新增的）</span>（取消勾选＝排除某个目录，以后新增目录仍自动收到）或 <span class="k">仅选中的 Agent 目录</span>（只发勾选的，以后新增目录不会收到）；复选框勾具体目录。</div></div>
+		<div class="note-item"><span class="pin">4</span><div class="note-body"><b>路径下方的识别徽章</b><br>告诉你插件把这个路径识别成了什么：<span class="k">单个 Skill · 含 SKILL.md</span> / <span class="k">技能集合 · 找到 N 个 Skill</span> / <span class="k">新添加的目录 · 关闭设置后扫描识别</span>，避免填错路径却不知道有没有认出 Skill。</div></div>
+		<div class="note-item"><span class="pin">5</span><div class="note-body"><b>单个 Skill 例外</b><br>下方 <span class="k">Skill 列表</span> 里，每个 Skill 默认跟随它所在技能目录的分发规则；需要单独控制时把下拉改成 <span class="k">单独设置</span> 再勾选目标。</div></div>
+		<div class="note-item"><span class="pin">6</span><div class="note-body"><b>删除的边界</b><br>删掉一行技能目录只解除并移除插件在 Agent 目录里建过的链接，不会删除或移动你的源文件夹。</div></div>
+	`;
+}
+
+/* ===================== 渲染：添加/编辑 Agent 目录弹窗 ===================== */
+function renderModal() {
+	const root = document.getElementById('modal-root');
+	const m = state.modal;
+	if (!m) { root.innerHTML = ''; return; }
+	const isClaude = m.kind === 'claude';
+	root.innerHTML = `
+	<div class="modal-overlay" data-action="modal-overlay">
+		<div class="modal" role="dialog" aria-modal="true">
+			<h3>${m.mode === 'add' ? '添加 Agent 目录' : '编辑 Agent 目录'}</h3>
+			<div class="modal-field">
+				<label>类型</label>
+				<p class="hint">${isClaude ? 'Claude Code 保存配置的目录，例如 ~/.claude 或通过 CLAUDE_CONFIG_DIR 指定的目录。链接会建到它下面的 skills 子目录。' : 'Agent 直接读取技能的目录，例如 ~/.agents/skills。'}</p>
+				<select data-modal-field="kind">
+					<option value="folder" ${m.kind === 'folder' ? 'selected' : ''}>技能目录</option>
+					<option value="claude" ${m.kind === 'claude' ? 'selected' : ''}>Claude 配置目录</option>
+				</select>
+			</div>
+			<div class="modal-field">
+				<label>目录路径</label>
+				<p class="hint">可以用 ~ 开头，也支持 Obsidian 能读到的环境变量。</p>
+				<input class="text-input" type="text" data-modal-field="path" value="${esc(m.path)}" placeholder="${isClaude ? '~/.claude-work' : '~/.my-agent/skills'}" spellcheck="false">
+			</div>
+			<div class="modal-field">
+				<label>名称</label>
+				<p class="hint">显示在设置界面和上方的复选框里。</p>
+				<input class="text-input" type="text" data-modal-field="label" value="${esc(m.label)}" placeholder="${isClaude ? 'Claude Code（工作）' : '我的 Agent'}" spellcheck="false">
+			</div>
+			<div class="modal-actions">
+				<button class="btn" data-action="modal-cancel">取消</button>
+				<button class="btn cta" data-action="modal-save">${m.mode === 'add' ? '添加' : '保存'}</button>
+			</div>
+		</div>
+	</div>`;
+}
+
+function renderAll() { render(); renderNotes(); renderModal(); }
+
+/* ===================== 交互事件 ===================== */
+document.addEventListener('click', (e) => {
+	const btn = e.target.closest('[data-action]');
+	if (!btn) return;
+	const action = btn.dataset.action;
+	const idx = Number(btn.dataset.index);
+	const targetId = btn.dataset.targetId;
+
+	if (action === 'add-source') {
+		state.sources.push({ path: '', kind: null, routing: { mode: 'all', except: [] } });
+		render();
+		const inputs = document.querySelectorAll('.source-path');
+		const last = inputs[inputs.length - 1];
+		if (last) last.focus();
+		return;
+	}
+	if (action === 'remove-source') {
+		state.sources.splice(idx, 1);
+		state.skills = state.skills
+			.filter((sk) => sk.sourceIndex !== idx)
+			.map((sk) => ({ ...sk, sourceIndex: sk.sourceIndex > idx ? sk.sourceIndex - 1 : sk.sourceIndex }));
+		renderAll();
+		toast('已删除该技能目录（实际效果：同步时移除插件为它创建的链接，源文件夹不动）');
+		return;
+	}
+	if (action === 'add-target') {
+		state.modal = { mode: 'add', targetId: null, kind: 'claude', path: '', label: '' };
+		renderModal();
+		return;
+	}
+	if (action === 'edit-target') {
+		const t = state.targets.find((x) => x.id === targetId);
+		if (t) state.modal = { mode: 'edit', targetId: t.id, kind: t.kind, path: t.path, label: t.label };
+		renderModal();
+		return;
+	}
+	if (action === 'remove-target') {
+		const t = state.targets.find((x) => x.id === targetId);
+		state.targets = state.targets.filter((x) => x.id !== targetId);
+		// 删除目标后，路由里清掉它的 id（与现有 forgetTarget 逻辑一致）
+		const clean = (r) => {
+			if (r.mode === 'all') r.except = r.except.filter((x) => x !== targetId);
+			else r.only = r.only.filter((x) => x !== targetId);
+		};
+		state.sources.forEach((s) => clean(s.routing));
+		Object.values(state.skillRouting).forEach(clean);
+		renderAll();
+		toast(`已移除「${t ? t.label : targetId}」及其链接`);
+		return;
+	}
+	if (action === 'add-suggestion') {
+		const s = state.suggestions.find((x) => x.id === targetId);
+		if (!s) return;
+		state.targets.push({ ...s, enabled: true });
+		state.suggestions = state.suggestions.filter((x) => x.id !== targetId);
+		renderAll();
+		toast(`已添加「${s.label}」—— 注意「所有 Agent 目录」的来源会自动纳入它，「仅选中的目录」的来源不会`);
+		return;
+	}
+	if (action === 'dismiss-suggestion') {
+		state.suggestions = state.suggestions.filter((x) => x.id !== targetId);
+		renderAll();
+		return;
+	}
+	if (action === 'modal-cancel') {
+		state.modal = null;
+		renderModal();
+		return;
+	}
+	if (action === 'modal-overlay') {
+		if (e.target === btn) { state.modal = null; renderModal(); }
+		return;
+	}
+	if (action === 'modal-save') {
+		const m = state.modal;
+		if (!m) return;
+		const path = (m.path || '').trim();
+		if (!path) { toast('请填写目录路径'); return; }
+		const kind = m.kind;
+		let label = (m.label || '').trim();
+		if (!label) label = kind === 'claude' ? 'Claude Code' : path;
+		if (m.mode === 'add') {
+			const taken = state.targets.map((t) => t.id);
+			const id = uniqueId(kind === 'claude' ? label.replace(/^Claude Code/, 'claude') : path.split(/[\\/]/).filter(Boolean).pop() || 'folder', taken);
+			state.targets.push({ id, label, kind, path, enabled: true });
+			toast(`已添加 Agent 目录「${label}」`);
+		} else {
+			const t = state.targets.find((x) => x.id === m.targetId);
+			if (t) Object.assign(t, { kind, path, label });
+			toast(`已更新「${label}」`);
+		}
+		state.modal = null;
+		renderAll();
+		return;
+	}
+});
+
+document.addEventListener('change', (e) => {
+	const el = e.target;
+	const action = el.dataset.action;
+	if (action === 'toggle-sync') { state.enabled = el.checked; return; }
+	if (action === 'toggle-skillmd') { state.requireSkillMd = el.checked; return; }
+	if (action === 'toggle-target') {
+		const t = state.targets.find((x) => x.id === el.dataset.targetId);
+		if (t) t.enabled = el.checked;
+		renderAll();
+		return;
+	}
+	if (el.dataset.sourceMode !== undefined) {
+		const i = Number(el.dataset.sourceMode);
+		setMode(state.sources[i].routing, el.value);
+		render();
+		return;
+	}
+	if (el.dataset.sourceCheck !== undefined) {
+		const i = Number(el.dataset.sourceCheck);
+		setRoute(state.sources[i].routing, el.dataset.targetId, el.checked);
+		render();
+		return;
+	}
+	if (el.dataset.skillMode !== undefined) {
+		const dir = el.dataset.skillMode;
+		if (el.value === 'custom') {
+			const sk = state.skills.find((s) => s.dir === dir);
+			const src = sk && state.sources[sk.sourceIndex];
+			const now = src ? src.routing : { mode: 'all', except: [] };
+			state.skillRouting[dir] = { mode: 'only', only: state.targets.map((t) => t.id).filter((id) => routes(now, id)) };
+		} else {
+			delete state.skillRouting[dir];
+		}
+		render();
+		toast(el.value === 'custom' ? '已改为「单独设置」：只发给勾选的 Agent 目录，以后新增的目录不会收到' : '已恢复为跟随所在技能目录的分发规则');
+		return;
+	}
+	if (el.dataset.skillCheck !== undefined) {
+		const dir = el.dataset.skillCheck;
+		const r = state.skillRouting[dir];
+		if (r) { setRoute(r, el.dataset.targetId, el.checked); render(); }
+		return;
+	}
+	if (el.dataset.modalField !== undefined) {
+		const m = state.modal;
+		if (!m) return;
+		m[el.dataset.modalField] = el.value;
+		if (el.dataset.modalField === 'kind') renderModal();
+		return;
+	}
+});
+
+document.addEventListener('input', (e) => {
+	const el = e.target;
+	if (el.classList && el.classList.contains('source-path')) {
+		const i = Number(el.dataset.sourceIndex);
+		if (state.sources[i]) state.sources[i].path = el.value;
+		return;
+	}
+	if (el.dataset && el.dataset.modalField) {
+		const m = state.modal;
+		if (m) m[el.dataset.modalField] = el.value;
+	}
+});
+
+renderAll();
+</script>
+</body>
+</html>

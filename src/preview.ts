@@ -24,15 +24,15 @@ export class PreviewModal extends Modal {
 		const { contentEl } = this;
 		const { title, summary, sections, confirmText, onConfirm } = this.options;
 		this.titleEl.setText(title);
-		contentEl.createEl("p", { text: summary ? `${summary}.` : "Nothing to change right now." });
+		contentEl.createEl("p", { text: summary ? `${summary}。` : "当前没有需要变更的内容。" });
 		for (const section of sections) {
 			if (!section.lines.length) continue;
 			contentEl.createEl("h4", { text: section.title });
-			const list = contentEl.createEl("ul", { cls: "skill-symlinks-preview" });
+			const list = contentEl.createEl("ul", { cls: "skill-hub-preview" });
 			for (const line of section.lines) list.createEl("li", { text: line });
 		}
 		const buttons = new Setting(contentEl).addButton((button) =>
-			button.setButtonText(confirmText ? "Cancel" : "Close").onClick(() => this.close()),
+			button.setButtonText(confirmText ? "取消" : "关闭").onClick(() => this.close()),
 		);
 		if (confirmText && onConfirm)
 			buttons.addButton((button) =>
