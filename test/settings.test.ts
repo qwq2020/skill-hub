@@ -15,7 +15,7 @@ import type { Context, Op } from "../src/sync.ts";
 const require = createRequire(import.meta.url);
 const bundle = buildSync({
 	entryPoints: ["src/main.ts"], bundle: true, platform: "node", format: "cjs",
-	external: ["obsidian"], write: false,
+	external: ["obsidian", "electron"], write: false,
 }).outputFiles[0].text;
 // Obsidian adds Array.prototype.remove; the bundle runs in its own realm.
 const prelude =
@@ -80,6 +80,7 @@ interface Control {
 	change?: (value: unknown) => unknown;
 	click?: () => unknown;
 	inputEl: El;
+	extraSettingsEl: El;
 }
 
 interface Row {
@@ -99,10 +100,18 @@ async function openSettings(vault: string, home: string, data: object) {
 	interface Tab { containerEl: El; display(): void; hide(): void }
 	let currentTab: Tab | undefined;
 	const modals: { title: string; row(name: string): Row; rows(): Row[]; button(label: string): () => Promise<void> }[] = [];
+	const notices: string[] = [];
+	const opened: string[] = [];
+	let openError = "";
+	const fileLookups: string[] = [];
+	const openedInObsidian: string[] = [];
+	let fileLookupEnabled = true;
+	let settingsClosed = 0;
 
 	const control = (row: Row) => {
 		const c: Control & Record<string, unknown> = {
 			inputEl: el(),
+			extraSettingsEl: el(),
 			setValue(v: unknown) { c.value = v; return c; },
 			onChange(f: (value: unknown) => unknown) { c.change = f; return c; },
 			onClick(f: () => unknown) { c.click = f; return c; },
@@ -140,8 +149,22 @@ async function openSettings(vault: string, home: string, data: object) {
 	}
 	class HostPlugin {
 		app = {
-			vault: { adapter: new Adapter(), configDir: ".obsidian", on: () => undefined },
-			workspace: { onLayoutReady: (fn: () => void) => fn() },
+			vault: {
+				adapter: new Adapter(), configDir: ".obsidian", on: () => undefined,
+				getFileByPath: (filePath: string) => {
+					fileLookups.push(filePath);
+					return fileLookupEnabled ? { path: filePath, extension: "md" } : null;
+				},
+			},
+			workspace: {
+				onLayoutReady: (fn: () => void) => fn(),
+				getLeaf: () => ({
+					openFile: async (file: { path: string }) => {
+						openedInObsidian.push(file.path);
+					},
+				}),
+			},
+			setting: { close: () => { settingsClosed++; } },
 		};
 		loadData() { return Promise.resolve(saved); }
 		saveData(value: Stored) { saved = JSON.parse(JSON.stringify(value)) as Stored; return Promise.resolve(); }
@@ -181,15 +204,24 @@ async function openSettings(vault: string, home: string, data: object) {
 		}
 		close() { (this as unknown as { onClose?(): void }).onClose?.(); }
 	}
+	const electronHost = {
+		shell: {
+			openPath: async (target: string) => {
+				opened.push(target);
+				return openError;
+			},
+		},
+	};
 	const host = {
 		Plugin: HostPlugin, FileSystemAdapter: Adapter, TFolder: class {}, Setting, PluginSettingTab,
-		Notice: class {}, Modal, AbstractInputSuggest: class {},
+		Notice: class { constructor(message: string) { notices.push(message); } },
+		Modal, AbstractInputSuggest: class {},
 		debounce: (fn: () => void) => fn, normalizePath: (p: string) => p,
 	};
 	const module = { exports: {} as { default: new () => { onload(): Promise<void>; ctx: Context; plan(): Op[] } } };
 	runInNewContext(prelude + bundle, {
 		module, exports: module.exports, structuredClone, process,
-		require: (name: string) => name === "obsidian" ? host : require(name) as unknown,
+		require: (name: string) => name === "obsidian" ? host : name === "electron" ? electronHost : require(name) as unknown,
 	});
 	const plugin = new module.exports.default();
 	await plugin.onload();
@@ -214,6 +246,13 @@ async function openSettings(vault: string, home: string, data: object) {
 		plugin, data: () => saved, rows: () => rows, row, button, sourceHeads, redisplay, badges,
 		container: () => currentTab!.containerEl,
 		lastModal: () => modals.at(-1)!,
+		opened: () => opened,
+		notices: () => notices,
+		setOpenError: (value: string) => { openError = value; },
+		fileLookups: () => fileLookups,
+		openedInObsidian: () => openedInObsidian,
+		setFileLookupEnabled: (value: boolean) => { fileLookupEnabled = value; },
+		settingsClosed: () => settingsClosed,
 	};
 }
 
@@ -280,7 +319,8 @@ test("settings add skill folders, route a skill, add a suggested Claude profile,
 
 	// The skill list shows both skills; only example has SKILL.md in the set folder.
 	assert.equal(ui.rows().some((r) => r.name === "draft"), false);
-	const dropdown = ui.row("example").controls[0];
+	assert.deepEqual(ui.row("example").controls.slice(0, 2).map((c) => c.icon), ["folder-open", "file-text"]);
+	const dropdown = ui.row("example").controls[2];
 	assert.equal(dropdown.value, "group");
 	assert.equal(ui.row("example").desc, tildifyPath(path.join(source, "example"), home));
 	await dropdown.change!("custom");
@@ -422,7 +462,134 @@ test("source cards report missing folders, unresolved variables and find no skil
 
 	// Deleting a card removes it from settings; closing settings saves and syncs nothing while off.
 	const firstHead = ui.sourceHeads()[0];
-	await firstHead.controls[1].click!();
+	await firstHead.controls.find((c) => c.icon === "trash")!.click!();
 	assert.deepEqual(ui.data().sources.map((s) => s.path), ["$NOPE_VAR/skills"]);
 	assert.equal(ui.sourceHeads().length, 1);
+});
+
+test("open-folder buttons open each configured folder itself and explain when they cannot", async () => {
+	const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "skill-hub-settings-")));
+	const vault = path.join(tmp, "vault");
+	const home = path.join(tmp, "home");
+	const tilde = (...parts: string[]) => path.join("~", ...parts);
+	const sourceDir = path.join(home, "my-skills");
+	fs.mkdirSync(path.join(sourceDir, "example"), { recursive: true });
+	fs.writeFileSync(path.join(sourceDir, "example/SKILL.md"), "");
+	fs.mkdirSync(path.join(home, ".claude/projects"), { recursive: true });
+	fs.mkdirSync(path.join(home, ".claude-work"), { recursive: true });
+	fs.writeFileSync(path.join(home, ".claude-work/.claude.json"), "{}");
+
+	const ui = await openSettings(vault, home, {
+		version: 3, enabled: false, requireSkillMd: true,
+		sources: [
+			{ path: tilde("my-skills"), routing: { mode: "all", except: [] } },
+		],
+		agentFolders: [
+			{ id: "claude", label: "Claude Code", kind: "claude", path: tilde(".claude"), enabled: true },
+			{ id: "missing", label: "缺失目录", kind: "folder", path: tilde("missing"), enabled: true },
+		],
+		skillRouting: {}, hiddenSuggestions: [], managedLinks: {},
+	});
+	const sourceOpen = (index: number) => {
+		const button = ui.sourceHeads()[index].controls.find((c) => c.icon === "folder-open");
+		assert.ok(button?.click, `no open button on source #${index}`);
+		return button.click;
+	};
+
+	// Source: ~ is expanded and the source folder itself is opened.
+	await sourceOpen(0)();
+	assert.equal(ui.opened().at(-1), sourceDir);
+
+	// Claude target: open the configured config folder, never its skills subfolder.
+	await ui.button("Claude Code", "folder-open")();
+	assert.equal(ui.opened().at(-1), path.join(home, ".claude"));
+
+	// Discovered folders keep the same open button and open the suggested path.
+	await ui.button("Claude Code（work）", "folder-open")();
+	assert.equal(ui.opened().at(-1), path.join(home, ".claude-work"));
+
+	// Skill list: open that skill's own folder.
+	await ui.button("example", "folder-open")();
+	assert.equal(ui.opened().at(-1), path.join(sourceDir, "example"));
+
+	// Missing folder: explain instead of opening or creating it.
+	const openedBefore = ui.opened().length;
+	await ui.button("缺失目录", "folder-open")();
+	assert.equal(ui.opened().length, openedBefore);
+	assert.match(ui.notices().at(-1)!, /目录不存在，未打开/);
+
+	// Empty path: ask for a path.
+	await ui.button("技能目录", "添加目录")();
+	await sourceOpen(1)();
+	assert.equal(ui.opened().length, openedBefore);
+	assert.match(ui.notices().at(-1)!, /请先填写目录路径/);
+
+	// Unresolved environment variable: explain which variable is missing.
+	await setSourcePath(ui, 0, "$NOPE_VAR/skills");
+	await sourceOpen(0)();
+	assert.equal(ui.opened().length, openedBefore);
+	assert.match(ui.notices().at(-1)!, /环境变量 \$NOPE_VAR 未在 Obsidian 的环境中设置/);
+
+	// Shell failure: surface the system message.
+	await setSourcePath(ui, 0, sourceDir);
+	ui.setOpenError("拒绝访问");
+	await sourceOpen(0)();
+	assert.equal(ui.opened().length, openedBefore + 1);
+	assert.match(ui.notices().at(-1)!, /拒绝访问/);
+});
+
+test("skill list document buttons open each skill's own SKILL.md in Obsidian, inside or outside the vault", async () => {
+	const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "skill-hub-settings-")));
+	const vault = path.join(tmp, "vault");
+	const home = path.join(tmp, "home");
+	const tilde = (...parts: string[]) => path.join("~", ...parts);
+	const externalSource = path.join(home, "my-skills");
+	const localSource = path.join(vault, "local-skills");
+	const externalMd = path.join(externalSource, "external-skill", "SKILL.md");
+	const localMd = path.join(localSource, "local-skill", "SKILL.md");
+	fs.mkdirSync(path.dirname(externalMd), { recursive: true });
+	fs.writeFileSync(externalMd, "outside");
+	fs.mkdirSync(path.dirname(localMd), { recursive: true });
+	fs.writeFileSync(localMd, "inside");
+
+	const ui = await openSettings(vault, home, {
+		version: 3, enabled: false, requireSkillMd: true,
+		sources: [
+			{ path: tilde("my-skills"), routing: { mode: "all", except: [] } },
+			{ path: localSource, routing: { mode: "all", except: [] } },
+		],
+		agentFolders: [], skillRouting: {}, hiddenSuggestions: [], managedLinks: {},
+	});
+	assert.deepEqual(ui.row("external-skill").controls.slice(0, 2).map((c) => c.icon), ["folder-open", "file-text"]);
+
+	// File outside the vault: use Obsidian's "file:" external-file path.
+	await ui.button("external-skill", "file-text")();
+	const externalKey = `file:${externalMd}`;
+	assert.equal(ui.fileLookups().at(-1), externalKey);
+	assert.equal(ui.openedInObsidian().at(-1), externalKey);
+	assert.equal(ui.settingsClosed(), 1);
+
+	// File inside the vault: use the vault-relative path.
+	await ui.button("local-skill", "file-text")();
+	assert.equal(ui.fileLookups().at(-1), "local-skills/local-skill/SKILL.md");
+	assert.equal(ui.openedInObsidian().at(-1), "local-skills/local-skill/SKILL.md");
+	assert.equal(ui.settingsClosed(), 2);
+
+	// Missing SKILL.md: explain and do not try to open or create anything.
+	fs.unlinkSync(externalMd);
+	const lookupsBefore = ui.fileLookups().length;
+	const openedBefore = ui.openedInObsidian().length;
+	await ui.button("external-skill", "file-text")();
+	assert.equal(ui.fileLookups().length, lookupsBefore);
+	assert.equal(ui.openedInObsidian().length, openedBefore);
+	assert.match(ui.notices().at(-1)!, /找不到 SKILL\.md/);
+	assert.equal(ui.settingsClosed(), 2);
+
+	// Obsidian refuses the external file (for example, a version without external-file support).
+	fs.writeFileSync(externalMd, "outside");
+	ui.setFileLookupEnabled(false);
+	await ui.button("external-skill", "file-text")();
+	assert.equal(ui.openedInObsidian().length, openedBefore);
+	assert.match(ui.notices().at(-1)!, /Obsidian 1\.14/);
+	assert.equal(ui.settingsClosed(), 2);
 });

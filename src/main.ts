@@ -1,8 +1,10 @@
 import * as path from "path";
+import { shell } from "electron";
 import { FileSystemAdapter, Notice, Plugin, TAbstractFile, TFolder, debounce } from "obsidian";
 import { type Settings, defaultSettings, loadSettings, toData } from "./data.ts";
 import { type Target, resolveTarget } from "./model.ts";
 import { PreviewModal } from "./preview.ts";
+import { inside, resolvePath, tildify } from "./paths.ts";
 import { affectsSources, followFolderRename } from "./rename.ts";
 import { countSummary, noticeLines, previewSections } from "./report.ts";
 import { SkillHubSettingTab } from "./settings.ts";
@@ -99,6 +101,64 @@ export default class SkillHubPlugin extends Plugin {
 	removeTarget(target: Target) {
 		const cfg = this.config();
 		if (cfg && this.settings.enabled) this.run(planRemoval(cfg, this.ctx, [target.id]), false);
+	}
+
+	/** Opens the folder exactly as configured; never adds Claude Code's skills subfolder. */
+	async openDirectory(value: string) {
+		const raw = value.trim();
+		if (!raw) {
+			new Notice("Skill Hub\n请先填写目录路径。");
+			return;
+		}
+		const resolved = resolvePath(raw, this.ctx.env);
+		if (resolved.error !== undefined) {
+			new Notice(`Skill Hub\n无法打开目录：${resolved.error}。`);
+			return;
+		}
+		if (!this.ctx.fs.isDir(resolved.path)) {
+			new Notice(`Skill Hub\n目录不存在，未打开：${tildify(resolved.path, this.ctx.env.home)}`);
+			return;
+		}
+		try {
+			const error = await shell.openPath(resolved.path);
+			if (error) new Notice(`Skill Hub\n无法打开目录：${error}`);
+		} catch (error) {
+			new Notice(`Skill Hub\n无法打开目录：${error instanceof Error ? error.message : String(error)}`);
+		}
+	}
+
+	/** Opens the skill's own SKILL.md in an Obsidian tab, including files outside the vault. */
+	async openSkillMarkdown(skillDir: string) {
+		const resolved = resolvePath(skillDir, this.ctx.env);
+		if (resolved.error !== undefined) {
+			new Notice(`Skill Hub\n无法打开 SKILL.md：${resolved.error}。`);
+			return;
+		}
+		const filePath = path.join(resolved.path, "SKILL.md");
+		if (!this.ctx.fs.exists(filePath) || this.ctx.fs.isDir(filePath)) {
+			new Notice(`Skill Hub\n找不到 SKILL.md：${tildify(filePath, this.ctx.env.home)}`);
+			return;
+		}
+		try {
+			if (typeof this.app.vault.getFileByPath !== "function") {
+				new Notice("Skill Hub\n无法在 Obsidian 中打开这个 SKILL.md：请使用桌面版 Obsidian 1.14 或更高版本。");
+				return;
+			}
+			const vault = this.vaultPath();
+			const relative = vault && inside(vault, filePath) ? path.relative(vault, filePath).split(path.sep).join("/") : null;
+			let file = relative ? this.app.vault.getFileByPath(relative) : null;
+			// Obsidian 1.14+ keeps files outside the vault under a "file:" path prefix.
+			if (!file) file = this.app.vault.getFileByPath(`file:${filePath}`);
+			if (!file) {
+				new Notice("Skill Hub\n无法在 Obsidian 中打开这个 SKILL.md：请使用桌面版 Obsidian 1.14 或更高版本。");
+				return;
+			}
+			const leaf = this.app.workspace.getLeaf("tab");
+			await leaf.openFile(file);
+			(this.app as unknown as { setting?: { close?: () => void } }).setting?.close?.();
+		} catch (error) {
+			new Notice(`Skill Hub\n无法打开 SKILL.md：${error instanceof Error ? error.message : String(error)}`);
+		}
 	}
 
 	/** Creates the skills folder inside an existing Claude Code config folder. */

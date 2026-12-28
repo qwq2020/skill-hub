@@ -53,6 +53,19 @@ export class SkillHubSettingTab extends PluginSettingTab {
 		if (redraw) this.display();
 	}
 
+	/** Adds a purple highlight icon button in the row's action area. */
+	private addHighlightButton(setting: Setting, icon: string, tooltip: string, action: () => void | Promise<void>) {
+		setting.addExtraButton((button) => {
+			button.setIcon(icon).setTooltip(tooltip).onClick(action);
+			button.extraSettingsEl.addClass("skill-hub-open-btn");
+		});
+	}
+
+	/** Adds a folder button that opens the configured path itself, without resolving agent subfolders. */
+	private addOpenButton(setting: Setting, folder: () => string, tooltip: string) {
+		this.addHighlightButton(setting, "folder-open", tooltip, () => this.plugin.openDirectory(folder()));
+	}
+
 	// Edits are applied when the settings window closes, so half-typed paths never touch the disk.
 	hide() {
 		this.plugin.sync();
@@ -126,29 +139,29 @@ export class SkillHubSettingTab extends PluginSettingTab {
 
 		const head = new Setting(card);
 		head.settingEl.addClass("skill-hub-source-head");
-		head
-			.addText((text) => {
-				text
-					.setPlaceholder("D:\\projects\\my-skills  或  ~/skills/my-skill")
-					.setValue(source.path)
-					.onChange(async (value) => {
-						// Keep the raw text while typing so spaces can be entered; scanning trims it.
-						source.path = value;
-						refreshStatus();
-						await this.save();
-					});
-				text.inputEl.addClass("skill-hub-source-path");
-			})
-			.addExtraButton((button) =>
-				button
-					.setIcon("trash")
-					.setTooltip("移除这个技能目录及其链接")
-					.onClick(async () => {
-						this.settings.sources.remove(source);
-						await this.save(true);
-						this.plugin.sync();
-					}),
-			);
+		head.addText((text) => {
+			text
+				.setPlaceholder("D:\\projects\\my-skills  或  ~/skills/my-skill")
+				.setValue(source.path)
+				.onChange(async (value) => {
+					// Keep the raw text while typing so spaces can be entered; scanning trims it.
+					source.path = value;
+					refreshStatus();
+					await this.save();
+				});
+			text.inputEl.addClass("skill-hub-source-path");
+		});
+		this.addOpenButton(head, () => source.path, "打开这个目录");
+		head.addExtraButton((button) =>
+			button
+				.setIcon("trash")
+				.setTooltip("移除这个技能目录及其链接")
+				.onClick(async () => {
+					this.settings.sources.remove(source);
+					await this.save(true);
+					this.plugin.sync();
+				}),
+		);
 
 		refreshStatus = this.displaySourceStatus(card, source);
 
@@ -250,6 +263,7 @@ export class SkillHubSettingTab extends PluginSettingTab {
 			const setting = new Setting(containerEl)
 				.setName(target.label)
 				.setDesc([`${KIND_NAMES[target.kind]}：${where}`, ...notes].join(" · "));
+			this.addOpenButton(setting, () => target.path, "打开这个目录");
 			if (canCreate)
 				setting.addButton((button) =>
 					button.setButtonText("创建 skills 子目录").onClick(() => {
@@ -328,25 +342,27 @@ export class SkillHubSettingTab extends PluginSettingTab {
 						await this.save(true);
 					}),
 			);
-		for (const suggestion of shown)
-			new Setting(containerEl)
+		for (const suggestion of shown) {
+			const setting = new Setting(containerEl)
 				.setName(suggestion.label)
-				.setDesc(`${KIND_NAMES[suggestion.kind]}：${suggestion.where}`)
-				.addButton((button) =>
-					button.setButtonText("添加").onClick(async () => {
-						this.addTarget(suggestion.path, suggestion.kind, suggestion.label);
+				.setDesc(`${KIND_NAMES[suggestion.kind]}：${suggestion.where}`);
+			this.addOpenButton(setting, () => suggestion.path, "打开这个目录");
+			setting.addButton((button) =>
+				button.setButtonText("添加").onClick(async () => {
+					this.addTarget(suggestion.path, suggestion.kind, suggestion.label);
+					await this.save(true);
+				}),
+			);
+			setting.addExtraButton((button) =>
+				button
+					.setIcon("x")
+					.setTooltip("忽略")
+					.onClick(async () => {
+						hidden.push(suggestion.path);
 						await this.save(true);
 					}),
-				)
-				.addExtraButton((button) =>
-					button
-						.setIcon("x")
-						.setTooltip("忽略")
-						.onClick(async () => {
-							hidden.push(suggestion.path);
-							await this.save(true);
-						}),
-				);
+			);
+		}
 	}
 
 	private displaySkills(containerEl: HTMLElement) {
@@ -367,22 +383,24 @@ export class SkillHubSettingTab extends PluginSettingTab {
 
 		for (const skill of skills) {
 			const custom = overrides[skill.key];
-			const setting = new Setting(containerEl)
-				.setName(skill.name)
-				.setDesc(tildify(skill.dir, home))
-				.addDropdown((dropdown) =>
-					dropdown
-						.addOptions({ group: "跟随所在目录", custom: "单独设置" })
-						.setValue(custom ? "custom" : "group")
-						.onChange(async (value) => {
-							if (value === "custom") {
-								// Start from where the skill goes now; later targets are not added to it.
-								const now = effectiveRouting(this.settings, skill);
-								overrides[skill.key] = { mode: "only", only: this.targetIds().filter((id) => routes(now, id)) };
-							} else delete overrides[skill.key];
-							await this.save(true);
-						}),
-				);
+			const setting = new Setting(containerEl).setName(skill.name).setDesc(tildify(skill.dir, home));
+			this.addOpenButton(setting, () => skill.dir, "打开这个 Skill 的文件夹");
+			this.addHighlightButton(setting, "file-text", "在 Obsidian 中打开 SKILL.md", () =>
+				this.plugin.openSkillMarkdown(skill.dir),
+			);
+			setting.addDropdown((dropdown) =>
+				dropdown
+					.addOptions({ group: "跟随所在目录", custom: "单独设置" })
+					.setValue(custom ? "custom" : "group")
+					.onChange(async (value) => {
+						if (value === "custom") {
+							// Start from where the skill goes now; later targets are not added to it.
+							const now = effectiveRouting(this.settings, skill);
+							overrides[skill.key] = { mode: "only", only: this.targetIds().filter((id) => routes(now, id)) };
+						} else delete overrides[skill.key];
+						await this.save(true);
+					}),
+			);
 			if (custom) this.targetCheckboxes(setting.descEl, custom, (routing) => (overrides[skill.key] = routing));
 		}
 

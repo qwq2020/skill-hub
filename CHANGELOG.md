@@ -8,6 +8,8 @@
 - 每个来源目录自带分发路由（所有 Agent 目录（含以后新增的） / 仅选中的 Agent 目录 + 目标复选框），去掉 Groups；单个 Skill 仍可「单独设置」覆盖所在目录的路由。
 - Agent 目录继续支持 Claude 配置目录与技能目录两种类型，可在设置中自由添加、编辑、开关和移除；同名/同路径冲突沿用原有提示。
 - Suggested folders include Antigravity's `~/.gemini/config/skills` when it exists: Antigravity reads neither `~/.agents/skills` nor Claude Code's folders. Added from the suggestion, it is named **Antigravity**.
+- 设置面板新增「打开目录」按钮（淡紫色文件夹图标）：技能目录卡片、Agent 目录（含「电脑上发现的目录」）以及 Skill 列表的每一项都可一键在系统文件资源管理器中打开对应目录本身。Claude 配置目录打开配置目录本身，不跳转到其下的 `skills` 子目录；路径为空、解析失败或目录不存在时给出提示，不自动创建目录。
+- Skill 列表每一项新增文档按钮（淡紫色文件图标）：在 Obsidian 新标签页中打开该 Skill 自己的 `SKILL.md` 并关闭设置面板；支持库内文件与库外文件（依赖 Obsidian 1.14+ 的外部 Markdown 能力）。文件不存在或当前版本不支持时给出提示，不创建文件。
 
 ### Changed
 

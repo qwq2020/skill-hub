@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Skill Hub · 设置页设计稿（中文界面）</title>
+<title>Skill Hub · 设置页设计稿（新增「打开 SKILL.md」按钮）</title>
 <style>
 	:root {
 		--page-bg: #111214;
@@ -100,6 +100,13 @@
 	}
 	.icon-btn:hover { background: #333; color: var(--text); border-color: #444; }
 	.icon-btn.danger:hover { color: #ff8d8d; background: rgba(224, 108, 108, 0.12); border-color: rgba(224, 108, 108, 0.35); }
+	/* 本次新增：打开文件夹按钮（淡紫底仅用于设计稿中标示新增项） */
+	.icon-btn.open { color: #cbbcf5; background: rgba(138, 92, 245, 0.13); border-color: rgba(138, 92, 245, 0.4); flex-shrink: 0; }
+	.icon-btn.open:hover { background: rgba(138, 92, 245, 0.26); color: #fff; border-color: rgba(138, 92, 245, 0.75); }
+	.skill-controls { flex-direction: column; align-items: flex-end; gap: 6px; }
+	.skill-select-line { display: flex; align-items: center; gap: 6px; }
+	.skill-select-line select { height: 30px; padding-top: 5px; padding-bottom: 5px; }
+	.skill-select-line .icon-btn.open { width: 30px; height: 30px; }
 	.text-input, select {
 		background: var(--input-bg); color: var(--text); border: 1px solid var(--border);
 		border-radius: 6px; padding: 6px 9px; font-size: 13px; outline: none; font-family: inherit;
@@ -227,8 +234,8 @@
 <div class="page">
 	<div class="page-head">
 		<div>
-			<h1>Skill Hub · 设置页设计稿（中文界面）</h1>
-			<p>多来源技能目录改造 · 全部界面文案已改为中文，重点确认「每个来源路径自带路由」的样式与「Agent 目录（分发路径）」的添加方式</p>
+			<h1>Skill Hub · 设置页设计稿（新增「打开 SKILL.md」按钮）</h1>
+			<p>在现有「打开文件夹」按钮的基础上，为「Skill 列表」每一项再加一个文档按钮：点击在 Obsidian 中打开该 Skill 自己的 SKILL.md</p>
 		</div>
 		<span class="draft-badge">● 设计稿，仅供讨论 · 左侧可交互</span>
 	</div>
@@ -260,9 +267,9 @@
 			<div id="notes"></div>
 			<div class="try-box">
 				<b>可以试试：</b><br>
-				1. 点「添加目录」新增一行技能目录，再点垃圾桶删掉；<br>
-				2. 切换某行的 <span class="k">分发到</span> 下拉，看复选框和提示怎么变；<br>
-				3. 点「Agent 目录」右上角 <span class="k">添加目录</span> 加一个分发目标，观察「所有 Agent 目录」和「仅选中的目录」对它有什么不同。
+				1. 在「Skill 列表」每一行点左侧的<b>文件夹图标</b>，底部会提示模拟打开这个 Skill 的目录；<br>
+				2. 点它右边紧挨着的<b>文档图标</b>，底部会提示模拟在 Obsidian 中打开的 <span class="k">…\SKILL.md</span>；<br>
+				3. 看右侧第 3、4 条，确认新按钮的位置、图标以及打开规则。
 			</div>
 		</aside>
 	</div>
@@ -277,6 +284,8 @@ const ICONS = {
 	trash: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg>',
 	pencil: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
 	x: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+	folderOpen: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 14 1.45-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.55 6a2 2 0 0 1-1.94 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.93a2 2 0 0 1 1.66.9l.82 1.2a2 2 0 0 0 1.66.9H18a2 2 0 0 1 2 2v2"/></svg>',
+	fileText: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M16 13H8"/><path d="M16 17H8"/><path d="M10 9H8"/></svg>',
 };
 
 /* ===================== 演示数据 ===================== */
@@ -401,6 +410,7 @@ function renderSources() {
 		<div class="source-card">
 			<div class="source-head">
 				<input class="text-input source-path" data-source-index="${i}" value="${esc(s.path)}" placeholder="D:\\projects\\my-skills   或   ~/skills/my-skill" spellcheck="false">
+				<button class="icon-btn open" data-action="open-source" data-index="${i}" title="打开这个目录" aria-label="打开这个目录">${ICONS.folderOpen}</button>
 				<button class="icon-btn danger" data-action="remove-source" data-index="${i}" title="移除这个技能目录及其链接">${ICONS.trash}</button>
 			</div>
 			<div class="source-meta">${badge}<span>${esc(autoNote)}</span></div>
@@ -437,6 +447,7 @@ function renderTargets() {
 				<div class="row-desc">${kind}：${esc(t.path)}</div>
 			</div>
 			<div class="controls">
+				<button class="icon-btn open" data-action="open-target" data-target-id="${esc(t.id)}" title="打开这个目录" aria-label="打开这个目录">${ICONS.folderOpen}</button>
 				<button class="icon-btn" data-action="edit-target" data-target-id="${esc(t.id)}" title="编辑">${ICONS.pencil}</button>
 				<label class="switch" title="启用 / 停用"><input type="checkbox" data-action="toggle-target" data-target-id="${esc(t.id)}" ${t.enabled ? 'checked' : ''}><span class="slider"></span></label>
 				<button class="icon-btn danger" data-action="remove-target" data-target-id="${esc(t.id)}" title="移除并删除它创建的链接">${ICONS.trash}</button>
@@ -450,6 +461,7 @@ function renderTargets() {
 				<div class="row-desc">在本机发现 · ${s.kind === 'claude' ? 'Claude 配置目录' : '技能目录'}：${esc(s.path)}</div>
 			</div>
 			<div class="controls">
+				<button class="icon-btn open" data-action="open-suggestion" data-target-id="${esc(s.id)}" title="打开这个目录" aria-label="打开这个目录">${ICONS.folderOpen}</button>
 				<button class="btn small" data-action="add-suggestion" data-target-id="${esc(s.id)}">添加</button>
 				<button class="icon-btn" data-action="dismiss-suggestion" data-target-id="${esc(s.id)}" title="忽略">${ICONS.x}</button>
 			</div>
@@ -486,11 +498,15 @@ function renderSkills() {
 				<div class="row-desc">${esc(sk.dir)}</div>
 				${routeBlock}
 			</div>
-			<div class="controls" style="flex-direction:column;align-items:flex-end;gap:6px">
-				<select data-skill-mode="${esc(sk.dir)}">
-					<option value="group" ${custom ? '' : 'selected'}>跟随所在目录</option>
-					<option value="custom" ${custom ? 'selected' : ''}>单独设置</option>
-				</select>
+			<div class="controls skill-controls">
+				<div class="skill-select-line">
+					<button class="icon-btn open" data-action="open-skill" data-dir="${esc(sk.dir)}" title="打开这个 Skill 的文件夹" aria-label="打开这个 Skill 的文件夹">${ICONS.folderOpen}</button>
+					<button class="icon-btn open" data-action="open-skill-md" data-dir="${esc(sk.dir)}" title="在 Obsidian 中打开 SKILL.md" aria-label="在 Obsidian 中打开 SKILL.md">${ICONS.fileText}</button>
+					<select data-skill-mode="${esc(sk.dir)}">
+						<option value="group" ${custom ? '' : 'selected'}>跟随所在目录</option>
+						<option value="custom" ${custom ? 'selected' : ''}>单独设置</option>
+					</select>
+				</div>
 				${custom ? '<span class="desc">已启用单独设置</span>' : '<span class="desc">跟随所在目录的分发规则</span>'}
 			</div>
 		</div>`;
@@ -544,12 +560,11 @@ function render() {
 
 function renderNotes() {
 	document.getElementById('notes').innerHTML = `
-		<div class="note-item"><span class="pin">1</span><div class="note-body"><b>技能目录（来源）</b><br>一行一个路径，不限条数。右上角 <span class="k">添加目录</span> 新增一行，行尾垃圾桶删除；路径框直接编辑。支持绝对路径、<span class="k">~</span> 和 <span class="k">$变量</span>，可以指向「装着多个 Skill 的文件夹」，也可以直接指向「某个 Skill 文件夹」，插件自动识别。</div></div>
-		<div class="note-item"><span class="pin">2</span><div class="note-body"><b>Agent 目录（分发路径）</b><br>就是各 Agent 读取 Skill 的目录，单独在这里管理：点右上角 <span class="k">添加目录</span> 弹窗，选类型（技能目录 / Claude 配置目录）、填路径和名称；还保留编辑、启用/停用、删除和从建议列表一键添加。</div></div>
-		<div class="note-item"><span class="pin">3</span><div class="note-body"><b>每个来源自带路由（本次重点）</b><br>紧贴在每行路径下面的紫色小区域就是它的分发规则：下拉选 <span class="k">所有 Agent 目录（含以后新增的）</span>（取消勾选＝排除某个目录，以后新增目录仍自动收到）或 <span class="k">仅选中的 Agent 目录</span>（只发勾选的，以后新增目录不会收到）；复选框勾具体目录。</div></div>
-		<div class="note-item"><span class="pin">4</span><div class="note-body"><b>路径下方的识别徽章</b><br>告诉你插件把这个路径识别成了什么：<span class="k">单个 Skill · 含 SKILL.md</span> / <span class="k">技能集合 · 找到 N 个 Skill</span> / <span class="k">新添加的目录 · 关闭设置后扫描识别</span>，避免填错路径却不知道有没有认出 Skill。</div></div>
-		<div class="note-item"><span class="pin">5</span><div class="note-body"><b>单个 Skill 例外</b><br>下方 <span class="k">Skill 列表</span> 里，每个 Skill 默认跟随它所在技能目录的分发规则；需要单独控制时把下拉改成 <span class="k">单独设置</span> 再勾选目标。</div></div>
-		<div class="note-item"><span class="pin">6</span><div class="note-body"><b>删除的边界</b><br>删掉一行技能目录只解除并移除插件在 Agent 目录里建过的链接，不会删除或移动你的源文件夹。</div></div>
+		<div class="note-item"><span class="pin">1</span><div class="note-body"><b>技能目录卡片：新增打开按钮</b><br>位于每张卡片的路径输入框右侧、垃圾桶左侧，与输入框同一行。点击打开这一行填写的<b>来源目录本身</b>：填单个 Skill 目录就打开该 Skill 文件夹，填技能集合就打开集合根目录（自动展开 <span class="k">~</span> 和环境变量）。</div></div>
+		<div class="note-item"><span class="pin">2</span><div class="note-body"><b>Agent 目录行</b><br>位于每行「编辑（铅笔）」按钮左侧，与编辑、开关、删除同一行。点击打开这一行<b>设置里填写的目录本身</b>：例如类型为「Claude 配置目录」、填 <span class="k">~/.claude</span> 时，打开 <span class="k">~/.claude</span>，不会跳到下面的 <span class="k">skills</span> 子目录；类型为「技能目录」时打开所填目录。「电脑上发现的目录」也保留同款打开按钮。</div></div>
+		<div class="note-item"><span class="pin">3</span><div class="note-body"><b>Skill 列表：本次新增文档按钮（重点）</b><br>每行下拉框左侧现在并排<b>两个淡紫色按钮</b>，与下拉框同一行、垂直居中：<br>· 左边<b>文件夹图标</b>（原有）：打开这个 Skill 自己的文件夹；<br>· 右边<b>文档图标</b>（新增）：在 Obsidian 中打开这个 Skill 自己的 <span class="k">SKILL.md</span> 文件。<br>鼠标悬停在文档按钮上会提示「在 Obsidian 中打开 SKILL.md」。</div></div>
+		<div class="note-item"><span class="pin">4</span><div class="note-body"><b>打开 SKILL.md 的规则</b><br>打开的是该 Skill 目录下的 <span class="k">SKILL.md</span>（例如 <span class="k">longform-writer\SKILL.md</span>），不修改文件内容，也不会打开其他 Skill 的文件。文件不存在或无法读取时弹出提示，不自动创建文件。库内 Skill 直接打开；库外 Skill 依赖 Obsidian 1.14+ 的库外 Markdown 打开能力。</div></div>
+		<div class="note-item"><span class="pin">5</span><div class="note-body"><b>其他位置与样式</b><br>「技能目录」卡片和「Agent 目录（含电脑上发现的目录）」每一行仍然只保留文件夹按钮，不增加文档按钮。新增的文档按钮沿用淡紫色高亮，与文件夹按钮保持一致的尺寸和间距。</div></div>
 	`;
 }
 
@@ -599,6 +614,39 @@ document.addEventListener('click', (e) => {
 	const idx = Number(btn.dataset.index);
 	const targetId = btn.dataset.targetId;
 
+	if (action === 'open-source') {
+		const s = state.sources[idx];
+		const p = (s && s.path || '').trim();
+		if (!p) { toast('请先填写目录路径'); return; }
+		toast(`模拟打开技能目录：${p}（打开这一行填写的目录本身）`);
+		return;
+	}
+	if (action === 'open-target') {
+		const t = state.targets.find((x) => x.id === targetId);
+		if (!t) return;
+		const note = t.kind === 'claude' ? '（配置目录本身，不跳到 skills 子目录）' : '';
+		toast(`模拟打开 Agent 目录：${t.path}${note}`);
+		return;
+	}
+	if (action === 'open-suggestion') {
+		const s = state.suggestions.find((x) => x.id === targetId);
+		if (!s) return;
+		toast(`模拟打开建议目录：${s.path}（打开这一项填写的目录本身）`);
+		return;
+	}
+	if (action === 'open-skill') {
+		const sk = state.skills.find((x) => x.dir === btn.dataset.dir);
+		if (!sk) return;
+		toast(`模拟打开 Skill 文件夹：${sk.dir}`);
+		return;
+	}
+	if (action === 'open-skill-md') {
+		const sk = state.skills.find((x) => x.dir === btn.dataset.dir);
+		if (!sk) return;
+		const sep = sk.dir.includes("\\") ? "\\" : "/";
+		toast(`模拟在 Obsidian 中打开：${sk.dir.replace(/[\\/]+$/, "")}${sep}SKILL.md`);
+		return;
+	}
 	if (action === 'add-source') {
 		state.sources.push({ path: '', kind: null, routing: { mode: 'all', except: [] } });
 		render();

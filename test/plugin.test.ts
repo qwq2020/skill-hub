@@ -16,7 +16,7 @@ type Stored = Omit<Settings, "targets"> & { agentFolders: Target[] };
 const require = createRequire(import.meta.url);
 const bundle = buildSync({
 	entryPoints: ["src/main.ts"], bundle: true, platform: "node", format: "cjs",
-	external: ["obsidian"], write: false,
+	external: ["obsidian", "electron"], write: false,
 }).outputFiles[0].text;
 
 class Folder {
@@ -55,10 +55,11 @@ async function loadPlugin(vaultPath: string, data: object) {
 		Notice: class {}, PluginSettingTab: class {}, Modal: class {}, AbstractInputSuggest: class {},
 		debounce: (fn: () => void) => fn,
 	};
+	const electronHost = { shell: { openPath: async () => "" } };
 	const module = { exports: {} as { default: new () => { onload(): Promise<void>; settings: Settings; ctx: { fs: unknown; env: { home: string; vars: Record<string, string | undefined> } } } } };
 	runInNewContext(bundle, {
 		module, exports: module.exports, structuredClone, process,
-		require: (name: string) => name === "obsidian" ? host : require(name) as unknown,
+		require: (name: string) => name === "obsidian" ? host : name === "electron" ? electronHost : require(name) as unknown,
 	});
 	const plugin = new module.exports.default();
 	await plugin.onload();
